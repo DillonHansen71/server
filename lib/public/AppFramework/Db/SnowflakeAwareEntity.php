@@ -24,7 +24,7 @@ use OCP\Snowflake\Snowflake;
 abstract class SnowflakeAwareEntity extends Entity {
 	protected ?Snowflake $snowflake = null;
 
-	/** @psalm-param $_fieldTypes array<string, ColumnType> */
+	/** @var array<string, ColumnType> */
 	protected array $_fieldTypes = ['id' => ColumnType::String];
 
 	/**

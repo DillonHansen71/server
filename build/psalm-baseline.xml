@@ -10984,13 +10984,6 @@
       <code><![CDATA[$type]]></code>
     </ArgumentTypeCoercion>
   </file>
-  <file src="lib/public/AppFramework/Db/SnowflakeAwareEntity.php">
-    <NonInvariantDocblockPropertyType>
-      <code><![CDATA[$_fieldTypes]]></code>
-      <code><![CDATA[$_fieldTypes]]></code>
-      <code><![CDATA[$_fieldTypes]]></code>
-    </NonInvariantDocblockPropertyType>
-  </file>
   <file src="lib/public/AppFramework/Http/Attribute/ApiRoute.php">
     <ArgumentTypeCoercion>
       <code><![CDATA[$verb]]></code>
