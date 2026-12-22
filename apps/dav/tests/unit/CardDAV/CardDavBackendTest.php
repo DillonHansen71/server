@@ -754,12 +754,46 @@ class CardDavBackendTest extends TestCase {
 		$this->assertSame([$uris[0], $uris[1]], $changes['added']);
 
 		$changes = $this->backend->getChangesForAddressBook($bookId, (string)$changes['syncToken'], 1, null);
-		$this->assertTrue($changes['result_truncated']);
-		$this->assertSame([$uris[1], $uris[2]], $changes['added']);
-
-		$changes = $this->backend->getChangesForAddressBook($bookId, (string)$changes['syncToken'], 1, null);
 		$this->assertArrayNotHasKey('result_truncated', $changes);
 		$this->assertSame([$uris[2]], $changes['added']);
+	}
+
+	public function testSyncSupportPagesIncrementalChangesWithLimitOfOne(): void {
+		$this->config->method('getSystemValueInt')
+			->willReturnCallback(fn (string $key, int $default) => $default);
+
+		$bookId = $this->backend->createAddressBook(self::UNIT_TEST_USER, 'Example', []);
+		$syncToken = $this->backend->getChangesForAddressBook($bookId, '', 1)['syncToken'];
+
+		$uris = [];
+		for ($i = 0; $i < 3; $i++) {
+			$uri = $this->getUniqueID('card');
+			$this->backend->createCard($bookId, $uri, str_replace('UID:Test', 'UID:Test' . $i, $this->vcardTest0));
+			$uris[] = $uri;
+		}
+		$this->backend->updateCard($bookId, $uris[0], str_replace('FN:Test', 'FN:Updated', $this->vcardTest0));
+		$this->backend->deleteCard($bookId, $uris[2]);
+
+		$pages = [];
+		$truncated = [];
+		do {
+			$changes = $this->backend->getChangesForAddressBook($bookId, (string)$syncToken, 1, 1);
+			$pages[] = [$changes['added'], $changes['modified'], $changes['deleted']];
+			$truncated[] = $changes['result_truncated'] ?? false;
+			$syncToken = $changes['syncToken'];
+		} while (($changes['result_truncated'] ?? false) && count($pages) < 10);
+
+		$this->assertSame([
+			[[$uris[0]], [], []],
+			[[$uris[1]], [], []],
+			[[$uris[2]], [], []],
+			[[], [$uris[0]], []],
+			[[], [], [$uris[2]]],
+		], $pages);
+		$this->assertSame([true, true, true, true, false], $truncated);
+
+		$changes = $this->backend->getChangesForAddressBook($bookId, (string)$syncToken, 1);
+		$this->assertSame([[], [], []], [$changes['added'], $changes['modified'], $changes['deleted']]);
 	}
 
 	public function testSharing(): void {

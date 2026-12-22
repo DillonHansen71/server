@@ -1038,14 +1038,14 @@ class CardDavBackend implements BackendInterface, SyncSupport {
 				/*
 				 * The synctoken in oc_addressbooks is always the highest synctoken in oc_addressbookchanges for a given addressbook plus one (see addChange).
 				 *
-				 * For truncated results, it is expected that we return the highest token from the response, so the client can continue from the latest change.
+				 * Changes are selected with synctoken >= the client token, so a truncated result returns the token after the last delivered change and the next request starts with the following change.
 				 *
 				 * For non-truncated results, it is expected to return the currentToken. If we return the highest token, as with truncated results, the client will always think it is one change behind.
 				 *
 				 * Therefore, we differentiate between truncated and non-truncated results when returning the synctoken.
 				 */
-				if ($rowCount === $limit && $highestSyncToken < $currentToken) {
-					$result['syncToken'] = $highestSyncToken;
+				if ($rowCount === $limit && (int)$highestSyncToken + 1 < (int)$currentToken) {
+					$result['syncToken'] = (int)$highestSyncToken + 1;
 					$result['result_truncated'] = true;
 				}
 			} else {
