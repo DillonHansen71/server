@@ -765,6 +765,15 @@ class ConflictingExternalTaskType implements ITaskType {
 	}
 }
 
+class SecondSuccessfulSyncProvider extends SuccessfulSyncProvider {
+	public const ID = 'test:sync:success:second';
+
+	#[\Override]
+	public function getId(): string {
+		return self::ID;
+	}
+}
+
 #[\PHPUnit\Framework\Attributes\Group('DB')]
 class TaskProcessingTest extends \Test\TestCase {
 	private Coordinator&MockObject $coordinator;
@@ -796,6 +805,7 @@ class TaskProcessingTest extends \Test\TestCase {
 
 		$this->providers = [
 			SuccessfulSyncProvider::class => new SuccessfulSyncProvider(),
+			SecondSuccessfulSyncProvider::class => new SecondSuccessfulSyncProvider(),
 			FailingSyncProvider::class => new FailingSyncProvider(),
 			FailingSyncProviderWithUserFacingError::class => new FailingSyncProviderWithUserFacingError(),
 			BrokenSyncProvider::class => new BrokenSyncProvider(),
@@ -875,6 +885,7 @@ class TaskProcessingTest extends \Test\TestCase {
 			Server::get(ITimeFactory::class),
 			$this->remoteHostValidator,
 			Server::get(ISetupManager::class),
+			Server::get(IDBConnection::class),
 		);
 	}
 
@@ -1865,6 +1876,7 @@ class TaskProcessingTest extends \Test\TestCase {
 			Server::get(ITimeFactory::class),
 			$this->remoteHostValidator,
 			Server::get(ISetupManager::class),
+			Server::get(IDBConnection::class),
 		);
 	}
 
@@ -2225,6 +2237,50 @@ class TaskProcessingTest extends \Test\TestCase {
 		self::assertEquals(Task::STATUS_FAILED, $this->manager->getTask($stuckTask->getId())->getStatus());
 		foreach ($notStuckTasks as $task) {
 			self::assertEquals(Task::STATUS_RUNNING, $this->manager->getTask($task->getId())->getStatus());
+		}
+	}
+
+	public function testPreferredProviderFollowsPreferenceChangesInTheSameInstance(): void {
+		$this->registrationContext->expects($this->any())->method('getTaskProcessingProviders')->willReturn([
+			new ServiceRegistration('test', SuccessfulSyncProvider::class),
+			new ServiceRegistration('test', SecondSuccessfulSyncProvider::class),
+		]);
+
+		try {
+			$this->appConfig->setValueString('core', 'ai.taskprocessing_provider_preferences', json_encode([TextToText::ID => SecondSuccessfulSyncProvider::ID]), lazy: true);
+			self::assertSame(SecondSuccessfulSyncProvider::ID, $this->manager->getPreferredProvider(TextToText::ID)->getId());
+
+			$this->appConfig->setValueString('core', 'ai.taskprocessing_provider_preferences', json_encode([TextToText::ID => SuccessfulSyncProvider::ID]), lazy: true);
+			self::assertSame(SuccessfulSyncProvider::ID, $this->manager->getPreferredProvider(TextToText::ID)->getId());
+
+			// Another process, e.g. a web request saving the admin settings, changes the stored value
+			$db = Server::get(IDBConnection::class);
+			$qb = $db->getQueryBuilder();
+			$qb->update('appconfig')
+				->set('configvalue', $qb->createNamedParameter(json_encode([TextToText::ID => SecondSuccessfulSyncProvider::ID])))
+				->where($qb->expr()->eq('appid', $qb->createNamedParameter('core')))
+				->andWhere($qb->expr()->eq('configkey', $qb->createNamedParameter('ai.taskprocessing_provider_preferences')));
+			$qb->executeStatement();
+			self::assertSame(SecondSuccessfulSyncProvider::ID, $this->manager->getPreferredProvider(TextToText::ID)->getId());
+
+			$this->appConfig->deleteKey('core', 'ai.taskprocessing_provider_preferences');
+			self::assertSame(SuccessfulSyncProvider::ID, $this->manager->getPreferredProvider(TextToText::ID)->getId());
+		} finally {
+			$this->appConfig->deleteKey('core', 'ai.taskprocessing_provider_preferences');
+		}
+	}
+
+	public function testPreferredProviderFallsBackWhenPreferredProviderIsUnknown(): void {
+		$this->registrationContext->expects($this->any())->method('getTaskProcessingProviders')->willReturn([
+			new ServiceRegistration('test', SuccessfulSyncProvider::class),
+			new ServiceRegistration('test', SecondSuccessfulSyncProvider::class),
+		]);
+
+		try {
+			$this->appConfig->setValueString('core', 'ai.taskprocessing_provider_preferences', json_encode([TextToText::ID => 'test:sync:removed']), lazy: true);
+			self::assertSame(SuccessfulSyncProvider::ID, $this->manager->getPreferredProvider(TextToText::ID)->getId());
+		} finally {
+			$this->appConfig->deleteKey('core', 'ai.taskprocessing_provider_preferences');
 		}
 	}
 }

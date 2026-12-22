@@ -40,6 +40,7 @@ use OCP\Http\Client\IClientService;
 use OCP\IAppConfig;
 use OCP\ICache;
 use OCP\ICacheFactory;
+use OCP\IDBConnection;
 use OCP\IL10N;
 use OCP\IUserManager;
 use OCP\IUserSession;
@@ -149,7 +150,6 @@ class Manager implements IManager {
 	private ?array $availableTaskTypeIds = null;
 
 	private IAppData $appData;
-	private ?array $preferences = null;
 	private ?array $providersById = null;
 
 	/** @var ITaskType[]|null */
@@ -179,6 +179,7 @@ class Manager implements IManager {
 		private ITimeFactory $timeFactory,
 		private IRemoteHostValidator $remoteHostValidator,
 		private ISetupManager $setupManager,
+		private IDBConnection $db,
 	) {
 		$this->appData = $appDataFactory->get('core');
 		$this->distributedCache = $cacheFactory->createDistributed('task_processing::');
@@ -920,27 +921,17 @@ class Manager implements IManager {
 	#[\Override]
 	public function getPreferredProvider(string $taskTypeId) {
 		try {
-			if ($this->preferences === null) {
-				$this->preferences = $this->distributedCache->get('ai.taskprocessing_provider_preferences');
-				if ($this->preferences === null) {
-					$this->preferences = json_decode(
-						$this->appConfig->getValueString('core', 'ai.taskprocessing_provider_preferences', 'null', lazy: true),
-						associative: true,
-						flags: JSON_THROW_ON_ERROR,
-					);
-					$this->distributedCache->set('ai.taskprocessing_provider_preferences', $this->preferences, 60 * 3);
-				}
-			}
+			$preferences = $this->getProviderPreferences();
 
 			$providers = $this->getProviders();
-			if (isset($this->preferences[$taskTypeId])) {
+			if (isset($preferences[$taskTypeId])) {
 				$providersById = $this->providersById ?? array_reduce($providers, static function (array $carry, IProvider $provider) {
 					$carry[$provider->getId()] = $provider;
 					return $carry;
 				}, []);
 				$this->providersById = $providersById;
-				if (isset($providersById[$this->preferences[$taskTypeId]])) {
-					return $providersById[$this->preferences[$taskTypeId]];
+				if (isset($providersById[$preferences[$taskTypeId]])) {
+					return $providersById[$preferences[$taskTypeId]];
 				}
 			}
 			// By default, use the first available provider
@@ -953,6 +944,23 @@ class Manager implements IManager {
 			$this->logger->warning('Failed to parse provider preferences while getting preferred provider for task type ' . $taskTypeId, ['exception' => $e]);
 		}
 		throw new \OCP\TaskProcessing\Exception\Exception('No matching provider found');
+	}
+
+	private function getProviderPreferences(): ?array {
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('configvalue')
+			->from('appconfig')
+			->where($qb->expr()->eq('appid', $qb->createNamedParameter('core')))
+			->andWhere($qb->expr()->eq('configkey', $qb->createNamedParameter('ai.taskprocessing_provider_preferences')));
+		$result = $qb->executeQuery();
+		$value = $result->fetchOne();
+		$result->closeCursor();
+
+		return json_decode(
+			$value === false ? 'null' : (string)$value,
+			associative: true,
+			flags: JSON_THROW_ON_ERROR,
+		);
 	}
 
 	#[\Override]
