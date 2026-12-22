@@ -45,7 +45,32 @@ class FileDisplayResponseTest extends \Test\TestCase {
 	public function testHeader(): void {
 		$headers = $this->response->getHeaders();
 		$this->assertArrayHasKey('Content-Disposition', $headers);
-		$this->assertSame('inline; filename="myFileName"', $headers['Content-Disposition']);
+		$this->assertSame('inline; filename=myFileName', $headers['Content-Disposition']);
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('contentDispositionProvider')]
+	public function testContentDisposition(string $name, string $expectedDisposition): void {
+		foreach ([File::class, ISimpleFile::class] as $class) {
+			$file = $this->createMock($class);
+			$file->method('getName')->willReturn($name);
+			$file->method('getMTime')->willReturn(1464825600);
+
+			$response = new FileDisplayResponse($file);
+
+			$this->assertSame($expectedDisposition, $response->getHeaders()['Content-Disposition']);
+		}
+	}
+
+	public static function contentDispositionProvider(): array {
+		return [
+			'plain ASCII' => ['myFileName', 'inline; filename=myFileName'],
+			'percent sequence, quotes and non-ASCII' => ['100%25 "test".png', 'inline; filename="10025 \\"test\\".png"; filename*=utf-8\'\'100%2525%20%22test%22.png'],
+			'quote' => ['a"b.png', 'inline; filename="a\\"b.png"'],
+			'percent sign' => ['100%.png', 'inline; filename=100.png; filename*=utf-8\'\'100%25.png'],
+			'non-ASCII' => ['日本語.txt', 'inline; filename="ri ben yu.txt"; filename*=utf-8\'\'%E6%97%A5%E6%9C%AC%E8%AA%9E.txt'],
+			'backslash' => ['back\\slash.txt', 'inline; filename=back-slash.txt'],
+			'empty ASCII fallback' => ["\u{0301}", 'inline; filename=file; filename*=utf-8\'\'%CC%81'],
+		];
 	}
 
 	public function testETag(): void {
