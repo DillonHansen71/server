@@ -8,6 +8,9 @@
 
 namespace OC\L10N;
 
+use OCP\Server;
+use Psr\Log\LoggerInterface;
+
 class L10NString implements \JsonSerializable {
 	/**
 	 * @param string|string[] $text
@@ -25,13 +28,30 @@ class L10NString implements \JsonSerializable {
 	 */
 	public function __toString(): string {
 		$translations = $this->l10n->getTranslations();
-		$identityTranslator = $this->l10n->getIdentityTranslator();
 
 		// Use the indexed version as per \Symfony\Contracts\Translation\TranslatorInterface
 		$identity = $this->text;
 		if (array_key_exists($this->text, $translations)) {
 			$identity = $translations[$this->text];
 		}
+
+		try {
+			return $this->format($identity);
+		} catch (\ValueError|\ArgumentCountError $e) {
+			if ($identity === $this->text) {
+				throw $e;
+			}
+			$this->logMalformedTranslation($identity, $e);
+			return $this->format($this->getSourceText());
+		}
+	}
+
+	/**
+	 * @param string|string[] $identity
+	 * @return non-empty-string
+	 */
+	private function format(string|array $identity): string {
+		$identityTranslator = $this->l10n->getIdentityTranslator();
 
 		if (is_array($identity)) {
 			$pipeCheck = implode('', $identity);
@@ -61,6 +81,38 @@ class L10NString implements \JsonSerializable {
 		}
 
 		return $text;
+	}
+
+	/**
+	 * @return string|string[]
+	 */
+	private function getSourceText(): string|array {
+		if (is_string($this->text) && preg_match('/^_(.*)_::_(.*)_$/s', $this->text, $matches) === 1) {
+			return [$matches[1], $matches[2]];
+		}
+		return $this->text;
+	}
+
+	/**
+	 * @param string|string[] $translation
+	 */
+	private function logMalformedTranslation(string|array $translation, \ValueError|\ArgumentCountError $e): void {
+		static $logged = [];
+		$key = $this->l10n->getLanguageCode() . "\0" . (is_array($this->text) ? implode('|', $this->text) : $this->text);
+		if (isset($logged[$key])) {
+			return;
+		}
+		$logged[$key] = true;
+
+		$source = $this->getSourceText();
+		Server::get(LoggerInterface::class)->warning('Malformed translation "{translation}" of "{source}" for language "{language}": {error}', [
+			'app' => 'l10n',
+			'translation' => is_array($translation) ? implode('|', $translation) : $translation,
+			'source' => is_array($source) ? implode('|', $source) : $source,
+			'language' => $this->l10n->getLanguageCode(),
+			'error' => $e->getMessage(),
+			'exception' => $e,
+		]);
 	}
 
 	#[\Override]
