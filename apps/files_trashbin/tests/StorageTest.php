@@ -676,6 +676,34 @@ class StorageTest extends \Test\TestCase {
 		$this->assertCount(0, $results);
 	}
 
+	/**
+	 * When the move to the trash bin fails after the source was already removed,
+	 * deleting the folder must still succeed instead of failing on a second delete.
+	 */
+	public function testCrossStorageDeleteFolderSucceedsWhenTrashMoveFails(): void {
+		$storage2 = new Temporary([]);
+		Filesystem::mount($storage2, [], $this->user . '/files/substorage');
+		$this->userView->mkdir('substorage/folder');
+		$this->userView->file_put_contents('substorage/folder/inside.txt', 'bar');
+		$storage2->getScanner()->scan('');
+
+		$userRoot = $this->rootFolder->get($this->user);
+		if (!$userRoot->nodeExists('files_trashbin/files')) {
+			$userRoot->newFolder('files_trashbin/files');
+		}
+		$trashFiles = $userRoot->get('files_trashbin/files')->getStorage()->getLocalFile($userRoot->get('files_trashbin/files')->getInternalPath());
+		chmod($trashFiles, 0555);
+		try {
+			$result = $this->userView->rmdir('substorage/folder');
+		} finally {
+			chmod($trashFiles, 0755);
+		}
+
+		$this->assertTrue($result);
+		$this->assertFalse($storage2->file_exists('folder'));
+		$this->assertCount(0, $this->rootView->getDirectoryContent($this->user . '/files_trashbin/files'));
+	}
+
 	#[\PHPUnit\Framework\Attributes\DataProvider(methodName: 'dataTestShouldMoveToTrash')]
 	public function testShouldMoveToTrash(string $mountPoint, string $path, bool $userExists, bool $appDisablesTrash, bool $expected): void {
 		$fileID = 1;

@@ -142,6 +142,11 @@ class Storage extends Wrapper {
 			if ($isMovedToTrash) {
 				return true;
 			}
+
+			// the failed trash move may already have removed the source, deleting it again would fail
+			if (!$this->getWrapperStorage()->file_exists($path)) {
+				return true;
+			}
 		}
 
 		return call_user_func([$this->getWrapperStorage(), $method], $path);
