@@ -287,8 +287,12 @@ defineExpose({ focus })
 	}
 
 	&__field {
-		--resting-background: rgba(0, 0, 0, 0.15);
-		--resting-background-hover: rgba(0, 0, 0, 0.22);
+		// On dark themes the plain overlay is nearly invisible on the header, so tint
+		// the resting background with the primary colour instead. light-dark() follows
+		// the used color-scheme, which theming sets for an explicit dark theme as well
+		// as for "System default" when the OS prefers dark.
+		--resting-background: light-dark(rgba(0, 0, 0, 0.15), color-mix(in srgb, var(--color-primary-element) 16%, transparent));
+		--resting-background-hover: light-dark(rgba(0, 0, 0, 0.22), color-mix(in srgb, var(--color-primary-element) 22%, transparent));
 		// Shared geometry: the resting group and the input's leading padding read the
 		// same tokens so the placeholder and the typed value line up.
 		--search-icon-pad: 12px;
@@ -450,14 +454,6 @@ defineExpose({ focus })
 			font-size: 13px;
 		}
 	}
-}
-
-// On dark themes the plain overlay is nearly invisible on the header, so tint
-// the resting background with the primary colour instead.
-[data-theme-dark] .unified-search-input__field,
-[data-theme-dark-highcontrast] .unified-search-input__field {
-	--resting-background: color-mix(in srgb, var(--color-primary-element) 16%, transparent);
-	--resting-background-hover: color-mix(in srgb, var(--color-primary-element) 22%, transparent);
 }
 
 // translateX is physical, so flip the resting slide under RTL to keep it moving toward
