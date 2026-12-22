@@ -455,6 +455,52 @@ EOD;
 		);
 	}
 
+	public function testMoveCalendarObjectReclaimsTrashedUidInTarget(): void {
+		$this->dispatcher->expects(self::any())->method('dispatchTyped');
+
+		$this->backend->createCalendar(self::UNIT_TEST_USER, 'Source', []);
+		$this->backend->createCalendar(self::UNIT_TEST_USER, 'Target', []);
+		$calendars = $this->backend->getCalendarsForUser(self::UNIT_TEST_USER);
+		$sourceCalendarId = (int)$calendars[0]['id'];
+		$targetCalendarId = (int)$calendars[1]['id'];
+
+		$calData = <<<'EOD'
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:ownCloud Calendar
+BEGIN:VEVENT
+UID:move-trashed-1
+DTSTAMP;VALUE=DATE-TIME:20130910T125139Z
+SUMMARY:Test Event
+DTSTART;VALUE=DATE-TIME:20130912T130000Z
+DTEND;VALUE=DATE-TIME:20130912T140000Z
+END:VEVENT
+END:VCALENDAR
+EOD;
+
+		$this->backend->createCalendarObject($targetCalendarId, 'old.ics', $calData);
+		$this->backend->deleteCalendarObject($targetCalendarId, 'old.ics');
+		$this->assertNotNull($this->backend->getCalendarObject($targetCalendarId, 'old-deleted.ics'));
+
+		$this->backend->createCalendarObject($sourceCalendarId, 'source.ics', $calData);
+		$sourceObject = $this->backend->getCalendarObject($sourceCalendarId, 'source.ics');
+
+		$this->assertTrue($this->backend->moveCalendarObject(
+			self::UNIT_TEST_USER,
+			(int)$sourceObject['id'],
+			self::UNIT_TEST_USER,
+			$targetCalendarId,
+			'moved.ics',
+		));
+
+		$this->assertNull($this->backend->getCalendarObject($sourceCalendarId, 'source.ics'));
+		$this->assertNull($this->backend->getCalendarObject($targetCalendarId, 'old-deleted.ics'));
+		$movedObject = $this->backend->getCalendarObject($targetCalendarId, 'moved.ics');
+		$this->assertNotNull($movedObject);
+		$this->assertSame((int)$sourceObject['id'], (int)$movedObject['id']);
+		self::assertCount(1, $this->backend->getCalendarObjects($targetCalendarId));
+	}
+
 	public function testRecreateCalendarObjectReclaimsTrashedUid(): void {
 		$this->dispatcher->expects(self::any())->method('dispatchTyped');
 		$calendarId = $this->createTestCalendar();

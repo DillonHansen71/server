@@ -1743,6 +1743,12 @@ class CalDavBackend extends AbstractBackend implements SyncSupport, Subscription
 				throw UidConflict::forCalendar($existing['uri']);
 			}
 
+			// The UID may still belong to a trashed object; delete it and replace it with the moved object.
+			$found = $this->findCalendarObjectByUid($targetCalendarId, $sourceObjectUid, $calendarType, true);
+			if ($found !== null) {
+				$this->deleteCalendarObject($targetCalendarId, $found['uri'], $calendarType, true);
+			}
+
 			$query = $this->db->getQueryBuilder();
 			$query->update('calendarobjects')
 				->set('calendarid', $query->createNamedParameter($targetCalendarId, IQueryBuilder::PARAM_INT))
