@@ -220,6 +220,10 @@ class Server extends \Sabre\DAV\Server {
 			} catch (\Exception) {
 			}
 
+			if (headers_sent()) {
+				exit(1);
+			}
+
 			if ($e instanceof TypeError) {
 				/*
 				 * The TypeError includes the file path where the error occurred,
