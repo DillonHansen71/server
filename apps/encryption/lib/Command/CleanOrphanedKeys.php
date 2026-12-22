@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace OCA\Encryption\Command;
 
 use OC\Encryption\Util;
+use OC\Files\Filesystem;
 use OCA\Encryption\Crypto\Encryption;
 use OCP\Files\File;
 use OCP\Files\Folder;
@@ -85,7 +86,7 @@ class CleanOrphanedKeys extends Command {
 			$progress->advance();
 			$this->setupUserFileSystem($user);
 			$root = $this->encryptionUtil->getKeyStorageRoot() . '/' . $uid . '/files_encryption/keys';
-			$userOrphanedKeys = $this->scanFolder($output, $root, $uid);
+			$userOrphanedKeys = $this->scanFolder($output, $root, $root, $uid);
 			$orphanedKeys = array_merge($orphanedKeys, $userOrphanedKeys);
 			$progress->setMessage('Scanned orphaned keys for user: ' . $uid);
 		}
@@ -110,7 +111,7 @@ class CleanOrphanedKeys extends Command {
 		return self::SUCCESS;
 	}
 
-	private function scanFolder(OutputInterface $output, string $folderPath, string $user) : array {
+	private function scanFolder(OutputInterface $output, string $folderPath, string $keysRoot, string $user) : array {
 		$orphanedKeys = [];
 		try {
 			$folder = $this->rootFolder->get($folderPath);
@@ -131,20 +132,37 @@ class CleanOrphanedKeys extends Command {
 			if ($stopValue === null) {
 				$this->logger->error('Reached unexpected state when scanning user\'s filesystem for orphaned encryption keys' . $path);
 			} elseif ($stopValue) {
-				$filePath = str_replace('files_encryption/keys/', '', $path);
-				try {
-					$this->rootFolder->get($filePath);
-				} catch (NotFoundException $e) {
-					// We found an orphaned key
+				if ($this->isOrphaned($path, $keysRoot, $user)) {
 					$orphanedKeys[] = $path;
-					continue;
 				}
 			} else {
-				$orphanedKeys = array_merge($orphanedKeys, $this->scanFolder($output, $path, $user));
+				$orphanedKeys = array_merge($orphanedKeys, $this->scanFolder($output, $path, $keysRoot, $user));
 			}
 		}
 		return $orphanedKeys;
 	}
+	/**
+	 * Checks whether the file a key folder belongs to no longer exists.
+	 *
+	 * The key folder path is <keyStorageRoot>/<user>/files_encryption/keys/<relative path>,
+	 * so the file is at /<user>/<relative path> regardless of the configured key storage root.
+	 */
+	private function isOrphaned(string $keyPath, string $keysRoot, string $user) : bool {
+		$prefix = rtrim(Filesystem::normalizePath($keysRoot), '/') . '/';
+		$keyPath = Filesystem::normalizePath($keyPath);
+		if (!str_starts_with($keyPath, $prefix)) {
+			$this->logger->error('Unexpected key path ' . $keyPath . ' outside of ' . $prefix . ' for user ' . $user);
+			return false;
+		}
+		$filePath = '/' . $user . substr($keyPath, strlen($prefix) - 1);
+		try {
+			$this->rootFolder->get($filePath);
+		} catch (NotFoundException) {
+			return true;
+		}
+		return false;
+	}
+
 	/**
 	 * Checks the stop considition for the recursion
 	 * following the logic that keys are stored in files_encryption/keys/<user>/<path>/<fileName>/OC_DEFAULT_MODULE/<key>.sharekey
