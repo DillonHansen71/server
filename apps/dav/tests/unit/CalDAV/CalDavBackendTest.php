@@ -2236,6 +2236,65 @@ EOD;
 		}
 	}
 
+	public static function trashbinUriProvider(): array {
+		return [
+			'with .ics extension' => ['event.ics', 'event-deleted.ics'],
+			'without extension' => ['event', 'event-deleted'],
+			'with other extension' => ['event.v2', 'event-deleted.v2'],
+			'name ending in -deleted' => ['event-deleted', 'event-deleted-deleted'],
+			'name ending in -deleted with extension' => ['event-deleted.ics', 'event-deleted-deleted.ics'],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider(methodName: 'trashbinUriProvider')]
+	public function testRestoreCalendarObjectRestoresOriginalUri(string $uri, string $trashbinUri): void {
+		$calendarId = $this->createTestCalendar();
+		$this->backend->createCalendarObject($calendarId, $uri, $this->eventData(self::getUniqueID('uid')));
+		$this->backend->deleteCalendarObject($calendarId, $uri);
+		$trashedObject = $this->backend->getCalendarObject($calendarId, $trashbinUri);
+		$this->assertNotNull($trashedObject);
+
+		$this->backend->restoreCalendarObject($trashedObject);
+
+		$restored = $this->backend->getCalendarObject($calendarId, $uri);
+		$this->assertNotNull($restored);
+		$this->assertSame([$uri], array_column($this->backend->getCalendarObjects($calendarId), 'uri'));
+		$this->assertNull($this->backend->getCalendarObject($calendarId, $trashbinUri));
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider(methodName: 'trashbinUriProvider')]
+	public function testRestoreChangesReportsOriginalUriOfTrashedObjects(string $uri, string $trashbinUri): void {
+		$calendarId = $this->createTestCalendar();
+		$this->backend->createCalendarObject($calendarId, $uri, $this->eventData(self::getUniqueID('uid')));
+		$this->backend->deleteCalendarObject($calendarId, $uri);
+		$changesBefore = $this->backend->getChangesForCalendar($calendarId, null, 1);
+		$deleteChanges = $this->db->getQueryBuilder();
+		$deleteChanges->delete('calendarchanges')
+			->where($deleteChanges->expr()->eq('calendarid', $deleteChanges->createNamedParameter($calendarId)));
+		$deleteChanges->executeStatement();
+
+		$this->backend->restoreChanges($calendarId);
+
+		$changesAfter = $this->backend->getChangesForCalendar($calendarId, $changesBefore['syncToken'], 1);
+		$this->assertSame([$uri], $changesAfter['deleted']);
+	}
+
+	private function eventData(string $uid): string {
+		return <<<EOD
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:Nextcloud Calendar
+BEGIN:VEVENT
+UID:$uid
+DTSTAMP;VALUE=DATE-TIME:20130910T125139Z
+DTSTART;VALUE=DATE-TIME:20130912T130000Z
+DTEND;VALUE=DATE-TIME:20130912T140000Z
+SUMMARY:Test Event
+END:VEVENT
+END:VCALENDAR
+EOD;
+	}
+
 	public function testRestoreChanges(): void {
 		$calendarId = $this->createTestCalendar();
 		$uri1 = static::getUniqueID('calobj1') . '.ics';

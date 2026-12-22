@@ -88,8 +88,10 @@ use function pathinfo;
 use function rewind;
 use function settype;
 use function sprintf;
-use function str_replace;
+use function str_ends_with;
+use function strlen;
 use function strtolower;
+use function substr;
 use function time;
 
 /**
@@ -1881,6 +1883,21 @@ class CalDavBackend extends AbstractBackend implements SyncSupport, Subscription
 		}, $this->db);
 	}
 
+	private function getUriFromTrashbinUri(string $uri): string {
+		$pathInfo = pathinfo($uri);
+		if (!empty($pathInfo['extension'])) {
+			$filename = $pathInfo['filename'];
+			if (str_ends_with($filename, '-deleted')) {
+				$filename = substr($filename, 0, -strlen('-deleted'));
+			}
+			return $filename . '.' . $pathInfo['extension'];
+		}
+		if (str_ends_with($uri, '-deleted')) {
+			return substr($uri, 0, -strlen('-deleted'));
+		}
+		return $uri;
+	}
+
 	/**
 	 * @param mixed $objectData
 	 *
@@ -1890,7 +1907,7 @@ class CalDavBackend extends AbstractBackend implements SyncSupport, Subscription
 		$this->cachedObjects = [];
 		$this->atomic(function () use ($objectData): void {
 			$id = (int)$objectData['id'];
-			$restoreUri = str_replace('-deleted.ics', '.ics', $objectData['uri']);
+			$restoreUri = $this->getUriFromTrashbinUri($objectData['uri']);
 			$targetObject = $this->getCalendarObject(
 				$objectData['calendarid'],
 				$restoreUri
@@ -3438,9 +3455,7 @@ class CalDavBackend extends AbstractBackend implements SyncSupport, Subscription
 					)
 				);
 			$resultDeleted = $qbDeleted->executeQuery();
-			$deletedUris = array_map(function (string $uri) {
-				return str_replace('-deleted.ics', '.ics', $uri);
-			}, $resultDeleted->fetchFirstColumn());
+			$deletedUris = array_map($this->getUriFromTrashbinUri(...), $resultDeleted->fetchFirstColumn());
 			$resultDeleted->closeCursor();
 			$this->addChanges($calendarId, $deletedUris, 3, $calendarType);
 		}, $this->db);
