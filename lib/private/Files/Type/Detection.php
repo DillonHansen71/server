@@ -129,10 +129,11 @@ class Detection implements IMimeTypeDetector {
 		return $this->mimeTypeAlias;
 	}
 
+	/**
+	 * @return array<string,string>
+	 */
 	public function getOnlyDefaultAliases(): array {
-		$this->loadMappings();
-		$this->mimeTypeAlias = json_decode(file_get_contents($this->defaultConfigDir . '/mimetypealiases.dist.json'), true);
-		return $this->mimeTypeAlias;
+		return json_decode(file_get_contents($this->defaultConfigDir . '/mimetypealiases.dist.json'), true);
 	}
 
 	/**
@@ -176,6 +177,13 @@ class Detection implements IMimeTypeDetector {
 	public function getAllNamings(): array {
 		$this->loadNamings();
 		return $this->mimeTypesNames;
+	}
+
+	/**
+	 * @return array<string,string>
+	 */
+	public function getOnlyDefaultNamings(): array {
+		return json_decode((string)file_get_contents($this->defaultConfigDir . '/mimetypenames.dist.json'), true);
 	}
 
 	/**

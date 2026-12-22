@@ -813,6 +813,84 @@ class CheckerTest extends TestCase {
 		$this->assertSame([], $this->checker->verifyCoreSignature());
 	}
 
+	/**
+	 * @return array{0: string, 1: Checker}
+	 */
+	private function createSignedCoreWithMimetypelist(string $mimetypelist): array {
+		$root = sys_get_temp_dir() . '/nc-integrity-' . uniqid('', true);
+		mkdir($root . '/core/js', 0700, true);
+		mkdir($root . '/resources/codesigning', 0700, true);
+		file_put_contents($root . '/core/js/mimetypelist.js', $mimetypelist);
+		copy(__DIR__ . '/../../data/integritycheck/root.crt', $root . '/resources/codesigning/root.crt');
+
+		$environmentHelper = $this->createMock(EnvironmentHelper::class);
+		$environmentHelper->method('getServerRoot')->willReturn($root);
+		$checker = new Checker(
+			$this->serverVersion,
+			$environmentHelper,
+			new FileAccessHelper($environmentHelper),
+			$this->config,
+			$this->appConfig,
+			$this->cacheFactory,
+			$this->appManager,
+			$this->mimeTypeDetector
+		);
+
+		$privateKey = RSA::loadPrivateKey(file_get_contents(__DIR__ . '/../../data/integritycheck/core.key'));
+		$certificate = new X509();
+		$certificate->loadX509(file_get_contents(__DIR__ . '/../../data/integritycheck/core.crt'));
+		$certificate->setPrivateKey($privateKey);
+		$checker->writeCoreSignature($certificate, $privateKey, $root);
+
+		return [$root, $checker];
+	}
+
+	private function removeDirectory(string $dir): void {
+		$files = new \RecursiveIteratorIterator(
+			new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS),
+			\RecursiveIteratorIterator::CHILD_FIRST
+		);
+		foreach ($files as $file) {
+			$file->isDir() ? rmdir($file->getPathname()) : unlink($file->getPathname());
+		}
+		rmdir($dir);
+	}
+
+	public static function customMimetypeData(): array {
+		return [
+			'custom aliases' => [true, false],
+			'custom names' => [false, true],
+			'custom aliases and names' => [true, true],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('customMimetypeData')]
+	public function testVerifyCoreSignatureWithCustomMimetypes(bool $customAliases, bool $customNames): void {
+		$defaultAliases = (array)json_decode(file_get_contents(\OC::$SERVERROOT . '/resources/config/mimetypealiases.dist.json'));
+		$defaultNames = (array)json_decode(file_get_contents(\OC::$SERVERROOT . '/resources/config/mimetypenames.dist.json'));
+		$allAliases = $customAliases ? array_merge($defaultAliases, ['my-custom/mimetype' => 'custom']) : $defaultAliases;
+		$allNames = $customNames ? array_merge($defaultNames, ['my-custom/mimetype' => 'Custom Document']) : $defaultNames;
+
+		$this->mimeTypeDetector->method('getAllAliases')->willReturn($allAliases);
+		$this->mimeTypeDetector->method('getAllNamings')->willReturn($allNames);
+		$this->mimeTypeDetector->method('getOnlyDefaultAliases')->willReturn($defaultAliases);
+		$this->mimeTypeDetector->method('getOnlyDefaultNamings')->willReturn($defaultNames);
+		$this->serverVersion->method('getChannel')->willReturn('stable');
+
+		$builder = new GenerateMimetypeFileBuilder();
+		[$root, $checker] = $this->createSignedCoreWithMimetypelist($builder->generateFile($defaultAliases, $defaultNames));
+		try {
+			file_put_contents($root . '/core/js/mimetypelist.js', $builder->generateFile($allAliases, $allNames));
+			$this->assertSame([], $checker->verifyCoreSignature());
+
+			file_put_contents($root . '/core/js/mimetypelist.js', $builder->generateFile($allAliases, $allNames) . '// tampered');
+			$result = $checker->verifyCoreSignature();
+			$this->assertSame(['core/js/mimetypelist.js'], array_keys($result['INVALID_HASH'] ?? []));
+		} finally {
+			$this->removeDirectory($root);
+		}
+	}
+
 	public function testVerifyCoreSignatureWithValidSignatureDataAndNotAlphabeticOrder(): void {
 		$this->serverVersion
 			->expects($this->once())

@@ -402,4 +402,41 @@ class DetectionTest extends \Test\TestCase {
 		$mimeType = $detection->mimeTypeIcon('foo');
 		$this->assertEquals('foobar-baz.svg', $mimeType);
 	}
+
+	public function testDefaultAliasesAndNamingsIgnoreCustomFilesAndKeepState(): void {
+		$tmpDir = sys_get_temp_dir() . '/nc-detect-' . uniqid('', true);
+		mkdir($tmpDir, 0700);
+		$defaultAliases = ['application/default' => 'default'];
+		$customAliases = ['application/custom' => 'custom'];
+		$defaultNames = ['application/default' => 'Default'];
+		$customNames = ['application/custom' => 'Custom'];
+		file_put_contents($tmpDir . '/mimetypealiases.dist.json', json_encode($defaultAliases));
+		file_put_contents($tmpDir . '/mimetypealiases.json', json_encode($customAliases));
+		file_put_contents($tmpDir . '/mimetypenames.dist.json', json_encode($defaultNames));
+		file_put_contents($tmpDir . '/mimetypenames.json', json_encode($customNames));
+
+		try {
+			$detection = new Detection(
+				$this->createMock(IURLGenerator::class),
+				$this->createMock(LoggerInterface::class),
+				$tmpDir,
+				$tmpDir
+			);
+
+			$this->assertSame($defaultAliases, $detection->getOnlyDefaultAliases());
+			$this->assertSame(array_merge($defaultAliases, $customAliases), $detection->getAllAliases());
+			$this->assertSame($defaultAliases, $detection->getOnlyDefaultAliases());
+			$this->assertSame(array_merge($defaultAliases, $customAliases), $detection->getAllAliases());
+
+			$this->assertSame($defaultNames, $detection->getOnlyDefaultNamings());
+			$this->assertSame(array_merge($defaultNames, $customNames), $detection->getAllNamings());
+			$this->assertSame($defaultNames, $detection->getOnlyDefaultNamings());
+			$this->assertSame(array_merge($defaultNames, $customNames), $detection->getAllNamings());
+		} finally {
+			foreach (glob($tmpDir . '/*') as $file) {
+				unlink($file);
+			}
+			rmdir($tmpDir);
+		}
+	}
 }
