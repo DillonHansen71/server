@@ -460,6 +460,86 @@ class RefreshWebcalServiceTest extends TestCase {
 		$refreshWebcalService->refreshSubscription('principals/users/testuser', 'sub123');
 	}
 
+	public function testInvalidUpdateIsSkippedAndRefreshContinues(): void {
+		$refreshWebcalService = new RefreshWebcalService(
+			$this->caldavBackend,
+			$this->logger,
+			$this->connection,
+			$this->timeFactory,
+			$this->importService
+		);
+
+		$this->caldavBackend->expects(self::once())
+			->method('getSubscriptionsForUser')
+			->with('principals/users/testuser')
+			->willReturn([
+				[
+					'id' => '42',
+					'uri' => 'sub123',
+					RefreshWebcalService::STRIP_TODOS => '1',
+					RefreshWebcalService::STRIP_ALARMS => '1',
+					RefreshWebcalService::STRIP_ATTACHMENTS => '1',
+					'source' => 'webcal://foo.bar/bla2',
+					'lastmodified' => 0,
+				],
+			]);
+
+		$event = static fn (string $uid, string $summary): string => "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//Test//EN\r\nBEGIN:VEVENT\r\nUID:$uid\r\nDTSTAMP:20160218T133704Z\r\nDTSTART:20160218T133704Z\r\nSUMMARY:$summary\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+		$changedA = VObject\Reader::read($event('event-a', 'Event A changed'));
+		$changedB = VObject\Reader::read($event('event-b', 'Event B changed'));
+		$newC = VObject\Reader::read($event('event-c', 'Event C new'));
+
+		$this->connection->expects(self::once())
+			->method('queryWebcalFeed')
+			->willReturn(['data' => $this->createStreamFromString(''), 'format' => 'ical']);
+
+		// Cached objects: A and B changed upstream, D was removed upstream
+		$this->caldavBackend->expects(self::once())
+			->method('getLimitedCalendarObjects')
+			->willReturn([
+				'event-a' => ['id' => 1, 'uid' => 'event-a', 'etag' => 'old-etag-a', 'uri' => 'a.ics'],
+				'event-b' => ['id' => 2, 'uid' => 'event-b', 'etag' => 'old-etag-b', 'uri' => 'b.ics'],
+				'event-d' => ['id' => 4, 'uid' => 'event-d', 'etag' => 'old-etag-d', 'uri' => 'd.ics'],
+			]);
+
+		$generator = function () use ($changedA, $changedB, $newC) {
+			yield $changedA;
+			yield $changedB;
+			yield $newC;
+		};
+		$this->importService->expects(self::once())
+			->method('importText')
+			->willReturn($generator());
+
+		// Updating A is rejected, B is updated afterwards
+		$exception = new NoInstancesException('This recurrence rule does not generate any valid instances');
+		$this->caldavBackend->expects(self::exactly(2))
+			->method('updateCalendarObject')
+			->willReturnCallback(static function ($calendarId, $uri) use ($exception): string {
+				if ($uri === 'a.ics') {
+					throw $exception;
+				}
+				self::assertSame('b.ics', $uri);
+				return 'new-etag';
+			});
+
+		$this->logger->expects(self::once())
+			->method('warning')
+			->with('Unable to update calendar object from subscription {subscriptionId}', ['exception' => $exception, 'subscriptionId' => '42', 'source' => 'webcal://foo.bar/bla2']);
+
+		// C is still created
+		$this->caldavBackend->expects(self::once())
+			->method('createCalendarObject')
+			->with('42', self::matchesRegularExpression('/^[a-f0-9-]+\.ics$/'), $newC->serialize(), CalDavBackend::CALENDAR_TYPE_SUBSCRIPTION);
+
+		// Only D is purged, A stays cached
+		$this->caldavBackend->expects(self::once())
+			->method('purgeCachedEventsForSubscription')
+			->with(42, [4], ['d.ics']);
+
+		$refreshWebcalService->refreshSubscription('principals/users/testuser', 'sub123');
+	}
+
 	public static function identicalDataProvider(): array {
 		$icalBody = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Sabre//Sabre VObject " . VObject\Version::VERSION . "//EN\r\nCALSCALE:GREGORIAN\r\nBEGIN:VEVENT\r\nUID:12345\r\nDTSTAMP:20160218T133704Z\r\nDTSTART;VALUE=DATE:19000101\r\nDTEND;VALUE=DATE:19000102\r\nRRULE:FREQ=YEARLY\r\nSUMMARY:12345's Birthday (1900)\r\nTRANSP:TRANSPARENT\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
 		$etag = md5($icalBody);
