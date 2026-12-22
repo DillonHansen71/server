@@ -28,8 +28,7 @@ class ReleaseMetadata {
 	 * returns metadata based on release version
 	 *
 	 * - version is a stable release, metadata is downloaded from official releases folder
-	 * - version is not a table release, metadata is downloaded from official prereleases folder
-	 * - version is a major version (30, 31, 32, ...), latest metadata are downloaded
+	 * - version is not a stable release, metadata is downloaded from official prereleases folder
 	 *
 	 * @param string $version
 	 *
@@ -38,15 +37,12 @@ class ReleaseMetadata {
 	 * @since 30.0.0
 	 */
 	public function getMetadata(string $version): array {
-		if (!str_contains($version, '.')) {
-			$url = 'https://download.nextcloud.com/server/releases/latest-' . $version . '.metadata';
+		if (preg_match('/^\d+\.\d+\.\d+$/', $version) === 1) {
+			$url = 'https://download.nextcloud.com/server/releases/nextcloud-' . $version . '.metadata';
+		} elseif (preg_match('/^\d+\.\d+\.\d+-?(?:(?:a|alpha|b|beta|rc)\d*|dev)$/i', $version) === 1) {
+			$url = 'https://download.nextcloud.com/server/prereleases/nextcloud-' . $version . '.metadata';
 		} else {
-			[,,$minor] = explode('.', $version);
-			if (ctype_digit($minor)) {
-				$url = 'https://download.nextcloud.com/server/releases/nextcloud-' . $version . '.metadata';
-			} else {
-				$url = 'https://download.nextcloud.com/server/prereleases/nextcloud-' . $version . '.metadata';
-			}
+			throw new ReleaseMetadataException('invalid version "' . $version . '", expected a full version like 32.0.15 or a prerelease like 32.0.15rc1');
 		}
 		return $this->downloadMetadata($url);
 	}

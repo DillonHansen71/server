@@ -38,7 +38,7 @@ class PreviewCommand extends Command {
 		$this
 			->setName('migrations:preview')
 			->setDescription('Get preview of available DB migrations in case of initiating an upgrade')
-			->addArgument('version', InputArgument::REQUIRED, 'The destination version number');
+			->addArgument('version', InputArgument::REQUIRED, 'The destination version, e.g. 32.0.15 or a prerelease like 32.0.15rc1, a URL or an absolute path to a metadata file');
 
 		parent::configure();
 	}

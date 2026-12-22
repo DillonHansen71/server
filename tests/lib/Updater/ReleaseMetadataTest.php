@@ -7,6 +7,7 @@
 
 namespace Test\Updater;
 
+use OC\Updater\Exceptions\ReleaseMetadataException;
 use OC\Updater\ReleaseMetadata;
 use OCP\Http\Client\IClient;
 use OCP\Http\Client\IClientService;
@@ -42,7 +43,6 @@ class ReleaseMetadataTest extends \Test\TestCase {
 	}
 
 	/**
-	 *
 	 * @param string $version
 	 * @param string $url
 	 */
@@ -73,18 +73,40 @@ class ReleaseMetadataTest extends \Test\TestCase {
 	 */
 	public static function getMetadataUrlProvider(): array {
 		return [
-			[
+			'stable release' => [
 				'30.0.0',
 				'https://download.nextcloud.com/server/releases/nextcloud-30.0.0.metadata'
 			],
-			[
+			'prerelease' => [
 				'30.0.0-beta1',
 				'https://download.nextcloud.com/server/prereleases/nextcloud-30.0.0-beta1.metadata'
 			],
-			[
-				'30',
-				'https://download.nextcloud.com/server/releases/latest-30.metadata'
-			]
+			'release candidate' => [
+				'32.0.13rc1',
+				'https://download.nextcloud.com/server/prereleases/nextcloud-32.0.13rc1.metadata'
+			],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('invalidVersionProvider')]
+	public function testGetMetadataInvalidVersion(string $version): void {
+		$this->clientService->expects($this->never())
+			->method('newClient');
+
+		$this->expectException(ReleaseMetadataException::class);
+		$this->expectExceptionMessage('invalid version "' . $version . '", expected a full version like 32.0.15');
+
+		$releaseMetadata = new ReleaseMetadata($this->clientService);
+		$releaseMetadata->getMetadata($version);
+	}
+
+	public static function invalidVersionProvider(): array {
+		return [
+			'major version' => ['32'],
+			'two parts' => ['32.0'],
+			'four parts' => ['32.0.0.1'],
+			'not a version' => ['foo'],
+			'empty' => [''],
 		];
 	}
 
