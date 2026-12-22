@@ -9,8 +9,11 @@
 namespace OC\Files\ObjectStore;
 
 use OC\Files\Cache\Scanner;
+use OC\Files\Storage\Wrapper\Wrapper;
 use OCP\DB\QueryBuilder\IQueryBuilder;
+use OCP\Files\Cache\ICacheEntry;
 use OCP\Files\FileInfo;
+use OCP\Files\ObjectStore\IObjectStoreMetaData;
 
 class ObjectStoreScanner extends Scanner {
 	#[\Override]
@@ -31,24 +34,65 @@ class ObjectStoreScanner extends Scanner {
 	#[\Override]
 	public function backgroundScan() {
 		$lastPath = null;
-		// find any path marked as unscanned and run the scanner until no more paths are unscanned (or we get stuck)
+		// find any path marked as unscanned and run the scanner until no more paths are unscanned
 		// we sort by path DESC to ensure that contents of a folder are handled before the parent folder
-		while (($path = $this->getIncomplete()) !== false && $path !== $lastPath) {
+		// entries that could not be fixed stay at -1, so continue with the paths sorted before them
+		while (($path = $this->getIncomplete($lastPath)) !== false) {
 			$this->runBackgroundScanJob(function () use ($path): void {
 				$item = $this->cache->get($path);
 				if ($item && $item->getMimeType() !== FileInfo::MIMETYPE_FOLDER) {
-					$fh = $this->storage->fopen($path, 'r');
-					if ($fh) {
-						$stat = fstat($fh);
-						if ($stat['size']) {
-							$this->cache->update($item->getId(), ['size' => $stat['size']]);
-						}
+					$size = $this->getFileSize($path, $item);
+					if ($size !== null) {
+						$this->cache->update($item->getId(), ['size' => $size]);
 					}
 				}
 			}, $path);
-			// FIXME: this won't proceed with the next item, needs revamping of getIncomplete()
-			// to make this possible
 			$lastPath = $path;
+		}
+	}
+
+	/**
+	 * @return int|float|null the size of the file, or null if it could not be determined
+	 */
+	private function getFileSize(string $path, ICacheEntry $item): int|float|null {
+		$storage = $this->storage;
+		while ($storage instanceof Wrapper) {
+			$storage = $storage->getWrapperStorage();
+		}
+		if ($storage instanceof ObjectStoreStorage) {
+			$objectStore = $storage->getObjectStore();
+			if ($objectStore instanceof IObjectStoreMetaData) {
+				try {
+					$metaData = $objectStore->getObjectMetaData($storage->getURN($item->getId()));
+					if (isset($metaData['size'])) {
+						return $metaData['size'];
+					}
+				} catch (\Exception) {
+					return null;
+				}
+			}
+		}
+
+		$fh = $this->storage->fopen($path, 'r');
+		if (!is_resource($fh)) {
+			return null;
+		}
+		try {
+			$stat = fstat($fh);
+			if (isset($stat['size'])) {
+				return $stat['size'];
+			}
+			$size = 0;
+			while (!feof($fh)) {
+				$chunk = fread($fh, 8192);
+				if ($chunk === false) {
+					return null;
+				}
+				$size += strlen($chunk);
+			}
+			return $size;
+		} finally {
+			fclose($fh);
 		}
 	}
 
@@ -58,10 +102,11 @@ class ObjectStoreScanner extends Scanner {
 	 * This is needed since self::backgroundScan doesn't fix child entries when running on a parent folder.
 	 * By sorting by path we ensure that we encounter the child entries first.
 	 *
+	 * @param string|null $before only return paths sorted before this one
 	 * @return false|string
 	 * @throws \OCP\DB\Exception
 	 */
-	private function getIncomplete() {
+	private function getIncomplete(?string $before = null) {
 		$query = $this->connection->getQueryBuilder();
 		$query->select('path')
 			->from('filecache')
@@ -69,6 +114,9 @@ class ObjectStoreScanner extends Scanner {
 			->andWhere($query->expr()->eq('size', $query->createNamedParameter(-1, IQueryBuilder::PARAM_INT)))
 			->orderBy('path', 'DESC')
 			->setMaxResults(1);
+		if ($before !== null) {
+			$query->andWhere($query->expr()->lt('path', $query->createNamedParameter($before)));
+		}
 
 		$result = $query->executeQuery();
 		$path = $result->fetchOne();
