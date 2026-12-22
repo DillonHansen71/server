@@ -41,6 +41,28 @@ class FileInfoTest extends TestCase {
 		$this->assertSame(0, $info->getSize(false));
 	}
 
+	public static function unrecordedPlaintextSizeProvider(): array {
+		return [
+			'size column holds the plaintext size' => [5000, 5000],
+			'size column holds a plaintext size equal to one block' => [8193, 8193],
+			'size column holds the encrypted on-disk size' => [16384, 16384],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('unrecordedPlaintextSizeProvider')]
+	public function testGetSizeEncryptedWithUnrecordedPlaintextSize(int $size, int $expected): void {
+		// Files written before the plaintext size was recorded keep unencrypted_size 0
+		$info = $this->makeFileInfo(['encrypted' => true, 'size' => $size, 'unencrypted_size' => 0]);
+		$this->assertSame($expected, $info->getSize(true));
+		$this->assertSame($expected, $info->getSize(false));
+	}
+
+	public function testGetSizeEncryptedEmptyWithZeroSize(): void {
+		$info = $this->makeFileInfo(['encrypted' => true, 'size' => 0, 'unencrypted_size' => 0]);
+		$this->assertSame(0, $info->getSize(true));
+		$this->assertSame(0, $info->getSize(false));
+	}
+
 	public function testGetSizeEncryptedNonZero(): void {
 		$info = $this->makeFileInfo(['encrypted' => true, 'size' => 16384, 'unencrypted_size' => 5000]);
 		$this->assertSame(5000, $info->getSize(true));

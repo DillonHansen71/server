@@ -37,6 +37,9 @@ class FileInfo implements \OCP\Files\FileInfo, \ArrayAccess {
 
 	private bool $subMountsUsed = false;
 
+	/** Size of the header that server side encryption prepends to every encrypted file */
+	private const ENCRYPTION_HEADER_SIZE = 8192;
+
 	/**
 	 * The size of the file/folder without any sub mount
 	 */
@@ -82,6 +85,15 @@ class FileInfo implements \OCP\Files\FileInfo, \ArrayAccess {
 
 		if (($data['mimetype'] ?? null) === self::MIMETYPE_FOLDER) {
 			return $data['unencrypted_size'] > 0;
+		}
+
+		// Files written before the plaintext size was recorded still have unencrypted_size 0.
+		// Their size column then holds the plaintext size, or the encrypted on-disk size on
+		// older cache rows. An empty encrypted file stores 0 or the size of its header there,
+		// so any other stored size means the plaintext size is unknown, not that the file is empty.
+		if ($data['unencrypted_size'] == 0) {
+			$size = $data['size'] ?? 0;
+			return $size <= 0 || $size == self::ENCRYPTION_HEADER_SIZE;
 		}
 
 		return true;
