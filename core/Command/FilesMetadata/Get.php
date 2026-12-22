@@ -72,6 +72,12 @@ class Get extends Command {
 	#[\Override]
 	protected function execute(InputInterface $input, OutputInterface $output): int {
 		$fileId = (int)$input->getArgument('fileId');
+		$userId = $input->getArgument('userId');
+
+		if ($userId === null && $input->getOption('refresh')) {
+			$output->writeln('<error>The userId argument is required with --refresh</error>');
+			return self::INVALID;
+		}
 
 		if ($input->getOption('reset')) {
 			$this->filesMetadataManager->deleteMetadata($fileId);
@@ -80,17 +86,21 @@ class Get extends Command {
 			}
 		}
 
-		$node = $this->rootFolder->getUserFolder($input->getArgument('userId'))->getFirstNodeById($fileId);
-		if ($input->getOption('refresh')) {
+		if ($userId === null) {
+			$metadata = $this->filesMetadataManager->getMetadataForFiles([$fileId])[$fileId] ?? throw new FilesMetadataNotFoundException();
+		} else {
+			$node = $this->rootFolder->getUserFolder($userId)->getFirstNodeById($fileId);
 			if (!$node) {
 				throw new NotFoundException();
 			}
-			$metadata = $this->filesMetadataManager->refreshMetadata(
-				$node,
-				IFilesMetadataManager::PROCESS_LIVE | IFilesMetadataManager::PROCESS_BACKGROUND
-			);
-		} else {
-			$metadata = $this->filesMetadataManager->getMetadataForNode($node);
+			if ($input->getOption('refresh')) {
+				$metadata = $this->filesMetadataManager->refreshMetadata(
+					$node,
+					IFilesMetadataManager::PROCESS_LIVE | IFilesMetadataManager::PROCESS_BACKGROUND
+				);
+			} else {
+				$metadata = $this->filesMetadataManager->getMetadataForNode($node);
+			}
 		}
 
 		if ($input->getOption('as-array')) {
