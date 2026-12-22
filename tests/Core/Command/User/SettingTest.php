@@ -9,9 +9,12 @@
 namespace Tests\Core\Command\User;
 
 use InvalidArgumentException;
+use OC\Config\ConfigManager;
 use OC\Core\Command\User\Setting;
 use OCP\Config\BeforePreferenceDeletedEvent;
 use OCP\Config\BeforePreferenceSetEvent;
+use OCP\Config\IUserConfig;
+use OCP\Config\ValueType;
 use OCP\EventDispatcher\IEventDispatcher;
 use OCP\IConfig;
 use OCP\IDBConnection;
@@ -26,6 +29,8 @@ class SettingTest extends TestCase {
 	protected IConfig&MockObject $config;
 	protected IDBConnection&MockObject $connection;
 	protected IEventDispatcher&MockObject $eventDispatcher;
+	protected IUserConfig&MockObject $userConfig;
+	protected ConfigManager $configManager;
 	protected InputInterface&MockObject $consoleInput;
 	protected MockObject&OutputInterface $consoleOutput;
 
@@ -37,19 +42,23 @@ class SettingTest extends TestCase {
 		$this->config = $this->createMock(IConfig::class);
 		$this->connection = $this->createMock(IDBConnection::class);
 		$this->eventDispatcher = $this->createMock(IEventDispatcher::class);
+		$this->userConfig = $this->createMock(IUserConfig::class);
+		$this->configManager = new ConfigManager($this->createMock(\Psr\Log\LoggerInterface::class));
 		$this->consoleInput = $this->createMock(InputInterface::class);
 		$this->consoleOutput = $this->createMock(OutputInterface::class);
 	}
 
 	public function getCommand(array $methods = []) {
 		if (empty($methods)) {
-			return new Setting($this->userManager, $this->config, $this->eventDispatcher);
+			return new Setting($this->userManager, $this->config, $this->eventDispatcher, $this->userConfig, $this->configManager);
 		} else {
 			$mock = $this->getMockBuilder(Setting::class)
 				->setConstructorArgs([
 					$this->userManager,
 					$this->config,
 					$this->eventDispatcher,
+					$this->userConfig,
+					$this->configManager,
 				])
 				->onlyMethods($methods)
 				->getMock();
@@ -586,6 +595,129 @@ class SettingTest extends TestCase {
 		$command->expects($this->once())
 			->method('writeArrayInOutputFormat')
 			->with($this->consoleInput, $this->consoleOutput, ['settings']);
+
+		$this->assertEquals(0, $this->invokePrivate($command, 'execute', [$this->consoleInput, $this->consoleOutput]));
+	}
+
+	public static function dataExecuteSetTyped(): array {
+		return [
+			'string' => [ValueType::STRING, 'two', 'setValueString', 'two'],
+			'int' => [ValueType::INT, '7', 'setValueInt', 7],
+			'float' => [ValueType::FLOAT, '2.25', 'setValueFloat', 2.25],
+			'bool' => [ValueType::BOOL, 'false', 'setValueBool', false],
+			'array' => [ValueType::ARRAY, '["b","c"]', 'setValueArray', ['b', 'c']],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('dataExecuteSetTyped')]
+	public function testExecuteSetTyped(ValueType $type, string $value, string $setter, mixed $expected): void {
+		$command = $this->getCommand(['checkInput']);
+
+		$this->consoleInput->method('getArgument')
+			->willReturnMap([
+				['uid', 'username'],
+				['app', 'appname'],
+				['key', 'configkey'],
+				['value', $value],
+			]);
+		$this->consoleInput->method('hasParameterOption')
+			->willReturn(false);
+
+		$this->userConfig->expects($this->once())
+			->method('hasKey')
+			->with('username', 'appname', 'configkey', null)
+			->willReturn(true);
+		$this->userConfig->expects($this->once())
+			->method('getValueType')
+			->with('username', 'appname', 'configkey')
+			->willReturn($type);
+		$this->userConfig->method('isLazy')
+			->willReturn(true);
+		$this->userConfig->method('getValueFlags')
+			->with('username', 'appname', 'configkey', true)
+			->willReturn(IUserConfig::FLAG_INDEXED);
+
+		$args = ['username', 'appname', 'configkey', $expected, true];
+		if ($type !== ValueType::BOOL) {
+			$args[] = IUserConfig::FLAG_INDEXED;
+		}
+		$this->userConfig->expects($this->once())
+			->method($setter)
+			->with(...$args);
+		$this->config->expects($this->never())
+			->method('setUserValue');
+
+		$this->assertEquals(0, $this->invokePrivate($command, 'execute', [$this->consoleInput, $this->consoleOutput]));
+	}
+
+	public static function dataExecuteSetTypedInvalid(): array {
+		return [
+			[ValueType::INT, 'abc', '<error>Value is not an integer</error>'],
+			[ValueType::FLOAT, 'abc', '<error>Value is not a float</error>'],
+			[ValueType::BOOL, 'maybe', '<error>Value cannot be converted to boolean</error>'],
+			[ValueType::ARRAY, 'not json', '<error>Value is not a valid json</error>'],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('dataExecuteSetTypedInvalid')]
+	public function testExecuteSetTypedInvalid(ValueType $type, string $value, string $expectedLine): void {
+		$command = $this->getCommand(['checkInput']);
+
+		$this->consoleInput->method('getArgument')
+			->willReturnMap([
+				['uid', 'username'],
+				['app', 'appname'],
+				['key', 'configkey'],
+				['value', $value],
+			]);
+		$this->consoleInput->method('hasParameterOption')
+			->willReturn(false);
+
+		$this->userConfig->method('hasKey')
+			->willReturn(true);
+		$this->userConfig->method('getValueType')
+			->willReturn($type);
+
+		$this->consoleOutput->expects($this->once())
+			->method('writeln')
+			->with($expectedLine);
+		$this->config->expects($this->never())
+			->method('setUserValue');
+
+		$this->assertEquals(1, $this->invokePrivate($command, 'execute', [$this->consoleInput, $this->consoleOutput]));
+	}
+
+	public static function dataExecuteSetUntyped(): array {
+		return [
+			'missing key' => [false],
+			'mixed key' => [true],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('dataExecuteSetUntyped')]
+	public function testExecuteSetUntyped(bool $exists): void {
+		$command = $this->getCommand(['checkInput']);
+
+		$this->consoleInput->method('getArgument')
+			->willReturnMap([
+				['uid', 'username'],
+				['app', 'appname'],
+				['key', 'configkey'],
+				['value', 'setValue'],
+			]);
+		$this->consoleInput->method('hasParameterOption')
+			->willReturn(false);
+
+		$this->userConfig->expects($this->once())
+			->method('hasKey')
+			->with('username', 'appname', 'configkey', null)
+			->willReturn($exists);
+		$this->userConfig->expects($exists ? $this->once() : $this->never())
+			->method('getValueType')
+			->willReturn(ValueType::MIXED);
+		$this->config->expects($this->once())
+			->method('setUserValue')
+			->with('username', 'appname', 'configkey', 'setValue');
 
 		$this->assertEquals(0, $this->invokePrivate($command, 'execute', [$this->consoleInput, $this->consoleOutput]));
 	}

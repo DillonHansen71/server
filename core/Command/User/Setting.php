@@ -8,9 +8,13 @@
 
 namespace OC\Core\Command\User;
 
+use OC\Config\ConfigManager;
 use OC\Core\Command\Base;
 use OCP\Config\BeforePreferenceDeletedEvent;
 use OCP\Config\BeforePreferenceSetEvent;
+use OCP\Config\Exceptions\TypeConflictException;
+use OCP\Config\IUserConfig;
+use OCP\Config\ValueType;
 use OCP\EventDispatcher\IEventDispatcher;
 use OCP\IConfig;
 use OCP\IUser;
@@ -26,6 +30,8 @@ class Setting extends Base {
 		protected IUserManager $userManager,
 		protected IConfig $config,
 		protected IEventDispatcher $eventDispatcher,
+		protected IUserConfig $userConfig,
+		protected ConfigManager $configManager,
 	) {
 		parent::__construct();
 	}
@@ -202,7 +208,12 @@ class Setting extends Base {
 					}
 				}
 
-				$this->config->setUserValue($uid, $app, $key, $input->getArgument('value'));
+				try {
+					$this->setUserSetting($uid, $app, $key, $input->getArgument('value'));
+				} catch (TypeConflictException $e) {
+					$output->writeln('<error>' . $e->getMessage() . '</error>');
+					return 1;
+				}
 				return 0;
 			} elseif ($input->hasParameterOption('--delete')) {
 				if ($input->hasParameterOption('--error-if-not-exists') && $value === null) {
@@ -256,6 +267,34 @@ class Setting extends Base {
 			$this->writeArrayInOutputFormat($input, $output, $settings);
 			return 0;
 		}
+	}
+
+	/**
+	 * Keeps the type an existing key was stored with, like config:app:set does for app config
+	 *
+	 * @throws TypeConflictException if the value cannot be converted to the stored type
+	 */
+	private function setUserSetting(string $uid, string $app, string $key, string $value): void {
+		$type = ValueType::MIXED;
+		if ($this->userConfig->hasKey($uid, $app, $key, null)) {
+			$type = $this->userConfig->getValueType($uid, $app, $key);
+		}
+
+		if ($type === ValueType::MIXED) {
+			$this->config->setUserValue($uid, $app, $key, $value);
+			return;
+		}
+
+		$lazy = $this->userConfig->isLazy($uid, $app, $key);
+		$flags = $this->userConfig->getValueFlags($uid, $app, $key, $lazy);
+
+		match ($type) {
+			ValueType::STRING => $this->userConfig->setValueString($uid, $app, $key, $value, $lazy, $flags),
+			ValueType::INT => $this->userConfig->setValueInt($uid, $app, $key, $this->configManager->convertToInt($value), $lazy, $flags),
+			ValueType::FLOAT => $this->userConfig->setValueFloat($uid, $app, $key, $this->configManager->convertToFloat($value), $lazy, $flags),
+			ValueType::BOOL => $this->userConfig->setValueBool($uid, $app, $key, $this->configManager->convertToBool($value), $lazy),
+			ValueType::ARRAY => $this->userConfig->setValueArray($uid, $app, $key, $this->configManager->convertToArray($value), $lazy, $flags),
+		};
 	}
 
 	protected function getUserSettings(string $uid, string $app): array {
