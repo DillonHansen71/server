@@ -257,13 +257,33 @@ class ConnectionFactory {
 			unset($connectionParams['sharding']);
 		}
 
+		$instanceParams = $connectionParams;
 		$connectionParams = array_merge($connectionParams, $additionalConnectionParams);
+		// Parameters built by an earlier createConnectionParams() call carry these, they are rebuilt below.
+		unset($connectionParams['primary'], $connectionParams['replica']);
 
-		$replica = $this->config->getValue($configPrefix . 'dbreplica', $this->config->getValue('dbreplica', [])) ?: [$connectionParams];
+		if (array_key_exists('replica', $additionalConnectionParams) && !array_key_exists('primary', $additionalConnectionParams)) {
+			// The caller connects to another database and brings its own replicas.
+			$replica = $additionalConnectionParams['replica'] ?: [$connectionParams];
+		} elseif ($additionalConnectionParams !== [] && $this->targetsOtherDatabase($instanceParams, $connectionParams)) {
+			// The instance replicas only hold the instance database, so other databases are read from their primary.
+			$replica = [$connectionParams];
+		} else {
+			$replica = $this->config->getValue($configPrefix . 'dbreplica', $this->config->getValue('dbreplica', [])) ?: [$connectionParams];
+		}
 		return array_merge($connectionParams, [
 			'primary' => $connectionParams,
 			'replica' => $replica,
 		]);
+	}
+
+	private function targetsOtherDatabase(array $instanceParams, array $connectionParams): bool {
+		foreach (['host', 'port', 'unix_socket', 'dbname', 'path'] as $key) {
+			if (($connectionParams[$key] ?? null) !== ($instanceParams[$key] ?? null)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

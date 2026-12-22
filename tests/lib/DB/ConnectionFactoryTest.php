@@ -183,4 +183,79 @@ class ConnectionFactoryTest extends TestCase {
 
 		$this->assertSame(5000, $params['sqlite.busy_timeout']);
 	}
+
+	private function factoryWithReplica(): ConnectionFactory {
+		$config = $this->createMock(SystemConfig::class);
+		$config->method('getValue')
+			->willReturnCallback(fn ($key, $default) => match ($key) {
+				'dbtype' => 'mysql',
+				'dbhost' => 'primary.example.org',
+				'dbname' => 'nextcloud',
+				'dbuser' => 'nc',
+				'dbreplica' => [
+					['host' => 'replica.example.org', 'dbname' => 'nextcloud', 'user' => 'nc'],
+				],
+				default => $default,
+			});
+		return new ConnectionFactory($config, $this->createMock(ICacheFactory::class));
+	}
+
+	/**
+	 * @return list<string|null>
+	 */
+	private function replicaHosts(array $params): array {
+		return array_map(fn (array $replica) => $replica['host'] ?? null, $params['replica']);
+	}
+
+	public function testInstanceConnectionUsesConfiguredReplica(): void {
+		$params = $this->factoryWithReplica()->createConnectionParams();
+
+		$this->assertSame(['replica.example.org'], $this->replicaHosts($params));
+	}
+
+	public function testSetupCredentialsKeepConfiguredReplica(): void {
+		$params = $this->factoryWithReplica()->createConnectionParams('', ['user' => 'setup', 'password' => 'secret']);
+
+		$this->assertSame(['replica.example.org'], $this->replicaHosts($params));
+	}
+
+	public function testConnectionToOtherDatabaseDoesNotUseInstanceReplica(): void {
+		$params = $this->factoryWithReplica()->createConnectionParams('', [
+			'host' => 'shard.example.org',
+			'dbname' => 'shard',
+			'user' => 'shard',
+			'sharding' => [],
+		]);
+
+		$this->assertSame(['shard.example.org'], $this->replicaHosts($params));
+		$this->assertSame('shard', $params['replica'][0]['dbname']);
+	}
+
+	public function testConnectionToOtherDatabaseUsesItsOwnReplica(): void {
+		$params = $this->factoryWithReplica()->createConnectionParams('', [
+			'host' => 'shard.example.org',
+			'dbname' => 'shard',
+			'replica' => [
+				['host' => 'shard-replica.example.org', 'dbname' => 'shard'],
+			],
+		]);
+
+		$this->assertSame(['shard-replica.example.org'], $this->replicaHosts($params));
+	}
+
+	public function testConvertTypeTargetDoesNotUseInstanceReplica(): void {
+		$factory = $this->factoryWithReplica();
+		// db:convert-type builds the target parameters from createConnectionParams()
+		$target = array_merge($factory->createConnectionParams(type: 'mysql'), [
+			'host' => 'target.example.org',
+			'dbname' => 'target',
+			'user' => 'target',
+		]);
+
+		$params = $factory->createConnectionParams('', $target, 'mysql');
+
+		$this->assertSame(['target.example.org'], $this->replicaHosts($params));
+		$this->assertArrayNotHasKey('primary', $params['primary']);
+		$this->assertArrayNotHasKey('replica', $params['replica'][0]);
+	}
 }
