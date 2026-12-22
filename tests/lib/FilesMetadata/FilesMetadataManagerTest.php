@@ -12,6 +12,7 @@ use OC\BackgroundJob\JobList;
 use OC\Files\Storage\Temporary;
 use OC\FilesMetadata\FilesMetadataManager;
 use OC\FilesMetadata\Job\UpdateSingleMetadata;
+use OC\FilesMetadata\Model\FilesMetadata;
 use OC\FilesMetadata\Service\IndexRequestService;
 use OC\FilesMetadata\Service\MetadataRequestService;
 use OCP\DB\IResult;
@@ -24,6 +25,7 @@ use OCP\Files\Folder;
 use OCP\Files\IRootFolder;
 use OCP\FilesMetadata\AMetadataEvent;
 use OCP\FilesMetadata\Event\MetadataLiveEvent;
+use OCP\FilesMetadata\Model\IMetadataValueWrapper;
 use OCP\IAppConfig;
 use OCP\IDBConnection;
 use OCP\IUserManager;
@@ -247,5 +249,40 @@ class FilesMetadataManagerTest extends TestCase {
 		$metadata = $service->getMetadataFromFileIds($fileIds);
 
 		$this->assertSame([$firstId, $lastId], array_keys($metadata));
+	}
+
+	public function testSaveMetadataKeepsKnownMetadataConfiguration(): void {
+		$stored = [];
+		$this->appConfig->method('getValueArray')->willReturnCallback(static function () use (&$stored): array {
+			return $stored;
+		});
+		$this->appConfig->method('setValueArray')->willReturnCallback(static function (string $app, string $key, array $value) use (&$stored): bool {
+			$stored = $value;
+			return true;
+		});
+
+		$this->manager->initMetadata('prop1', IMetadataValueWrapper::TYPE_STRING, true, IMetadataValueWrapper::EDIT_REQ_WRITE_PERMISSION);
+		$this->manager->initMetadata('prop2', IMetadataValueWrapper::TYPE_INT, false, IMetadataValueWrapper::EDIT_REQ_OWNERSHIP);
+
+		$file = $this->userFolder->newFile('proppatch.txt', 'test');
+		$metadata = new FilesMetadata($file->getId());
+		$metadata->setString('prop1', 'value1');
+		$metadata->setInt('prop2', 42);
+		$metadata->setString('discovered', 'value');
+		$this->manager->saveMetadata($metadata);
+
+		$known = $this->manager->getKnownMetadata();
+		$this->assertSame(IMetadataValueWrapper::EDIT_REQ_WRITE_PERMISSION, $known->getEditPermission('prop1'));
+		$this->assertSame(IMetadataValueWrapper::TYPE_STRING, $known->getType('prop1'));
+		$this->assertTrue($known->isIndex('prop1'));
+		$this->assertSame(IMetadataValueWrapper::EDIT_REQ_OWNERSHIP, $known->getEditPermission('prop2'));
+		$this->assertSame(IMetadataValueWrapper::TYPE_INT, $known->getType('prop2'));
+		$this->assertFalse($known->isIndex('prop2'));
+		$this->assertSame(IMetadataValueWrapper::EDIT_FORBIDDEN, $known->getEditPermission('discovered'));
+		$this->assertSame(IMetadataValueWrapper::TYPE_STRING, $known->getType('discovered'));
+
+		$this->assertSame(IMetadataValueWrapper::EDIT_REQ_WRITE_PERMISSION, $stored['prop1']['editPermission']);
+		$this->assertTrue($stored['prop1']['indexed']);
+		$this->assertSame(IMetadataValueWrapper::EDIT_REQ_OWNERSHIP, $stored['prop2']['editPermission']);
 	}
 }

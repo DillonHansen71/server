@@ -217,7 +217,16 @@ class FilesMetadataManager implements IFilesMetadataManager {
 
 		// update metadata types list
 		$current = $this->getKnownMetadata();
-		$current->import($filesMetadata->jsonSerialize(true));
+		$known = $current->jsonSerialize();
+		$updated = $filesMetadata->jsonSerialize(true);
+		foreach ($updated as $key => $entry) {
+			if (isset($known[$key])) {
+				$updated[$key]['type'] = $known[$key]['type'];
+				$updated[$key]['indexed'] = $known[$key]['indexed'];
+				$updated[$key]['editPermission'] = $known[$key]['editPermission'];
+			}
+		}
+		$current->import($updated);
 		$this->appConfig->setValueArray('core', self::CONFIG_KEY, $current->jsonSerialize(), lazy: true);
 	}
 
