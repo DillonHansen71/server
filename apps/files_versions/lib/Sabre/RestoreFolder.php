@@ -9,7 +9,9 @@ declare(strict_types=1);
 
 namespace OCA\Files_Versions\Sabre;
 
+use OCP\Lock\ManuallyLockedException;
 use Sabre\DAV\Exception\Forbidden;
+use Sabre\DAV\Exception\Locked;
 use Sabre\DAV\ICollection;
 use Sabre\DAV\IMoveTarget;
 use Sabre\DAV\INode;
@@ -66,7 +68,11 @@ class RestoreFolder implements ICollection, IMoveTarget {
 			return false;
 		}
 
-		$sourceNode->rollBack();
+		try {
+			$sourceNode->rollBack();
+		} catch (ManuallyLockedException) {
+			throw new Locked();
+		}
 		return true;
 	}
 }
