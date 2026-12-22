@@ -194,6 +194,26 @@ class DatabaseTest extends Backend {
 		}
 	}
 
+	public function testLongEmailCanBeUsedToLogin(): void {
+		$user = $this->getUser();
+		$this->backend->createUser($user, 'pass1');
+		// settings/email is indexed, but only values up to 64 characters are stored in the indexed column
+		$email = $user . '.' . str_repeat('a', 64) . '@nextcloud.com';
+		$this->assertGreaterThan(64, strlen($email));
+
+		$config = Server::get(IConfig::class);
+		$config->setUserValue($user, 'settings', 'email', $email);
+
+		try {
+			$this->assertSame($user, $this->backend->checkPassword($email, 'pass1'));
+			$this->assertFalse($this->backend->checkPassword($email, 'pass2'));
+			$this->assertSame($user, $this->backend->getUserNameFromLoginName(strtoupper($email)));
+		} finally {
+			$config->deleteUserValue($user, 'settings', 'email');
+			$this->backend->deleteUser($user);
+		}
+	}
+
 	public function testEmailLoginAfterUserIdLookup(): void {
 		$user = $this->getUser();
 		$this->backend->createUser($user, 'pass1');

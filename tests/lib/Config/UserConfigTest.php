@@ -871,6 +871,35 @@ class UserConfigTest extends TestCase {
 		$this->assertEqualsCanonicalizing($result, iterator_to_array($userConfig->searchUsersByValueString($app, $key, $value, $ci)));
 	}
 
+	public function testSearchUsersByLongIndexedValue(): void {
+		$userConfig = $this->generateUserConfig();
+		$long = str_repeat('a', 60) . '@example.com';
+		$other = str_repeat('b', 60) . '@example.com';
+		$this->assertGreaterThan(64, strlen($long));
+
+		$userConfig->setValueString('user1', 'settings', 'email', $long);
+		$userConfig->setValueString('user2', 'settings', 'email', $other);
+		$userConfig->setValueString('user3', 'settings', 'email', 'short@example.com');
+		try {
+			$this->assertSame(['user1'], iterator_to_array($userConfig->searchUsersByValueString('settings', 'email', $long)));
+			$this->assertSame(['user1'], iterator_to_array($userConfig->searchUsersByValueString('settings', 'email', strtoupper($long), true)));
+			$this->assertSame([], iterator_to_array($userConfig->searchUsersByValueString('settings', 'email', strtoupper($long))));
+			$this->assertEqualsCanonicalizing(['user1', 'user2'], iterator_to_array($userConfig->searchUsersByValues('settings', 'email', [$long, $other])));
+			$this->assertEqualsCanonicalizing(['user2', 'user3'], iterator_to_array($userConfig->searchUsersByValues('settings', 'email', [$other, 'short@example.com'])));
+			$this->assertSame(['user3'], iterator_to_array($userConfig->searchUsersByValueString('settings', 'email', 'short@example.com')));
+
+			// rows indexed later by updateGlobalIndexed() hold the first 64 characters in the indexed column
+			$userConfig->updateGlobalIndexed('settings', 'email', false);
+			$userConfig->updateGlobalIndexed('settings', 'email', true);
+			$this->assertSame(['user1'], iterator_to_array($userConfig->searchUsersByValueString('settings', 'email', $long)));
+		} finally {
+			$userConfig->deleteUserConfig('user1', 'settings', 'email');
+			$userConfig->deleteUserConfig('user2', 'settings', 'email');
+			$userConfig->deleteUserConfig('user3', 'settings', 'email');
+			$userConfig->updateGlobalIndexed('settings', 'email', true);
+		}
+	}
+
 	public static function providerSearchValuesByValueInt(): array {
 		return [
 			['app3', 'key8', 12, []], // sensitive value, cannot search

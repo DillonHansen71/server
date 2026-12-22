@@ -524,6 +524,14 @@ class UserConfig implements IUserConfig {
 		$configValueColumn = ($this->connection->getDatabaseProvider() === IDBConnection::PLATFORM_ORACLE) ? $qb->expr()->castColumn('configvalue', IQueryBuilder::PARAM_STR) : 'configvalue';
 		if (is_array($value)) {
 			$where = $qb->expr()->in('indexed', $qb->createNamedParameter($value, IQueryBuilder::PARAM_STR_ARRAY));
+			$tooLong = array_values(array_filter($value, static fn ($v): bool => is_string($v) && strlen($v) > self::USER_MAX_LENGTH));
+			// values longer than the indexed column are stored with an empty indexed column, look them up in configvalue
+			if ($tooLong !== [] && $lexiconEntry?->isFlagged(self::FLAG_INDEXED) === true) {
+				$where = $qb->expr()->orX(
+					$where,
+					$qb->expr()->in($configValueColumn, $qb->createNamedParameter($tooLong, IQueryBuilder::PARAM_STR_ARRAY))
+				);
+			}
 			// in case lexicon does not exist for this key - or is not set as indexed - we keep searching for non-index entries if 'flags' is set as not indexed
 			if ($lexiconEntry?->isFlagged(self::FLAG_INDEXED) !== true) {
 				$where = $qb->expr()->orX(
@@ -537,6 +545,13 @@ class UserConfig implements IUserConfig {
 		} else {
 			if ($caseInsensitive) {
 				$where = $qb->expr()->eq($qb->func()->lower('indexed'), $qb->createNamedParameter(strtolower($value)));
+				// values longer than the indexed column are stored with an empty indexed column, look them up in configvalue
+				if (strlen($value) > self::USER_MAX_LENGTH && $lexiconEntry?->isFlagged(self::FLAG_INDEXED) === true) {
+					$where = $qb->expr()->orX(
+						$where,
+						$qb->expr()->eq($qb->func()->lower($configValueColumn), $qb->createNamedParameter(strtolower($value)))
+					);
+				}
 				// in case lexicon does not exist for this key - or is not set as indexed - we keep searching for non-index entries if 'flags' is set as not indexed
 				if ($lexiconEntry?->isFlagged(self::FLAG_INDEXED) !== true) {
 					$where = $qb->expr()->orX(
@@ -549,6 +564,13 @@ class UserConfig implements IUserConfig {
 				}
 			} else {
 				$where = $qb->expr()->eq('indexed', $qb->createNamedParameter($value));
+				// values longer than the indexed column are stored with an empty indexed column, look them up in configvalue
+				if (strlen($value) > self::USER_MAX_LENGTH && $lexiconEntry?->isFlagged(self::FLAG_INDEXED) === true) {
+					$where = $qb->expr()->orX(
+						$where,
+						$qb->expr()->eq($configValueColumn, $qb->createNamedParameter($value))
+					);
+				}
 				// in case lexicon does not exist for this key - or is not set as indexed - we keep searching for non-index entries if 'flags' is set as not indexed
 				if ($lexiconEntry?->isFlagged(self::FLAG_INDEXED) !== true) {
 					$where = $qb->expr()->orX(
