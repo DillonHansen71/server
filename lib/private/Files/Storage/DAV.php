@@ -1182,9 +1182,9 @@ class DAV extends Common {
 		} elseif ($e instanceof ClientException) {
 			// connection timeout or refused, server could be temporarily down
 			throw new StorageNotAvailableException(get_class($e) . ': ' . $e->getMessage());
-		} elseif ($e instanceof \InvalidArgumentException) {
+		} elseif ($e instanceof \InvalidArgumentException || $e instanceof \Sabre\Xml\ParseException) {
 			// parse error because the server returned HTML instead of XML,
-			// possibly temporarily down
+			// or an empty or otherwise unparsable response, possibly temporarily down
 			throw new StorageNotAvailableException(get_class($e) . ': ' . $e->getMessage());
 		} elseif (($e instanceof StorageNotAvailableException) || ($e instanceof StorageInvalidException)) {
 			// rethrow
