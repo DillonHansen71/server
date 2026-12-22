@@ -46,23 +46,25 @@ class GuzzlePromiseAdapter implements IPromise {
 		?callable $onRejected = null,
 	): IPromise {
 		if ($onFulfilled !== null) {
-			$wrappedOnFulfilled = static function (ResponseInterface $response) use ($onFulfilled): void {
-				$onFulfilled(new Response($response));
+			$wrappedOnFulfilled = static function (mixed $value) use ($onFulfilled): mixed {
+				if ($value instanceof ResponseInterface) {
+					$value = new Response($value);
+				}
+				return $onFulfilled($value);
 			};
 		} else {
 			$wrappedOnFulfilled = null;
 		}
 
 		if ($onRejected !== null) {
-			$wrappedOnRejected = static function (Exception $e) use ($onRejected): void {
-				$onRejected($e);
+			$wrappedOnRejected = static function (Exception $e) use ($onRejected): mixed {
+				return $onRejected($e);
 			};
 		} else {
 			$wrappedOnRejected = null;
 		}
 
-		$this->promise->then($wrappedOnFulfilled, $wrappedOnRejected);
-		return $this;
+		return new self($this->promise->then($wrappedOnFulfilled, $wrappedOnRejected), $this->logger);
 	}
 
 	/**
