@@ -71,7 +71,7 @@ trait S3ObjectTrait {
 			}
 
 			if ($this->getProxy()) {
-				$opts['http']['proxy'] = $this->getProxy();
+				$opts['http']['proxy'] = $this->getStreamProxy();
 				$opts['http']['request_fulluri'] = true;
 			}
 
@@ -82,6 +82,18 @@ trait S3ObjectTrait {
 			throw new \Exception("Failed to read object $urn");
 		}
 		return $fh;
+	}
+
+	/**
+	 * The http stream wrapper opens the proxy connection itself and expects a
+	 * socket transport such as tcp://, while the AWS SDK accepts an http:// URL.
+	 */
+	private function getStreamProxy(): string {
+		$proxy = (string)$this->getProxy();
+		if (strncasecmp($proxy, 'http://', 7) === 0) {
+			return 'tcp://' . substr($proxy, 7);
+		}
+		return $proxy;
 	}
 
 	private function buildS3Metadata(array $metadata): array {
