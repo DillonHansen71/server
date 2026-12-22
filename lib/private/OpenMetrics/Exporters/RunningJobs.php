@@ -54,14 +54,16 @@ class RunningJobs implements IMetricFamily {
 			->groupBy('class')
 			->executeQuery();
 
-		// If no result, return a metric with count '0'
-		if ($result->rowCount() === 0) {
-			yield new Metric(0);
-			return;
-		}
-
+		$found = false;
 		foreach ($result->iterateAssociative() as $row) {
+			$found = true;
 			yield new Metric($row['nb'], ['class' => $row['class']]);
+		}
+		$result->closeCursor();
+
+		// If no result, return a metric with count '0'
+		if (!$found) {
+			yield new Metric(0);
 		}
 	}
 }

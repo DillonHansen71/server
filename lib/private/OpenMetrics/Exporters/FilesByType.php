@@ -65,17 +65,20 @@ class FilesByType extends Cached {
 			->groupBy('mimetype')
 			->executeQuery();
 
-		if ($metrics->rowCount() === 0) {
-			yield new Metric(0);
-			return;
-		}
 		$now = time();
+		$found = false;
 		foreach ($metrics->iterateAssociative() as $count) {
+			$found = true;
 			yield new Metric(
 				$count['count'],
 				['mimetype' => $this->mimetypeLoader->getMimetypeById($count['mimetype']) ?? ''],
 				$now,
 			);
+		}
+		$metrics->closeCursor();
+
+		if (!$found) {
+			yield new Metric(0);
 		}
 	}
 }
