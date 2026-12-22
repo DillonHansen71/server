@@ -988,6 +988,42 @@ class ManagerTest extends TestCase {
 		$this->assertSame('testvalue', $resolved[$hash]['value']);
 	}
 
+	public static function unknownClassProvider(): array {
+		return [
+			'unknown operation' => ['OCA\\WorkflowEngine\\Tests\\DoesNotExist', ICheck::class, IEntity::class, 'Operation OCA\\WorkflowEngine\\Tests\\DoesNotExist does not exist'],
+			'unknown check' => [IOperation::class, 'OCA\\WorkflowEngine\\Tests\\DoesNotExist', IEntity::class, 'Check ' . IOperation::class . ' does not exist'],
+			'unknown entity' => [IOperation::class, ICheck::class, 'OCA\\WorkflowEngine\\Tests\\DoesNotExist', 'Entity OCA\\WorkflowEngine\\Tests\\DoesNotExist does not exist'],
+		];
+	}
+
+	#[DataProvider('unknownClassProvider')]
+	public function testValidateOperationUnknownClass(string $operationClass, string $checkClass, string $entity, string $expectedMessage): void {
+		$check = [
+			'class' => $checkClass,
+			'operator' => 'is',
+			'value' => 'barfoo',
+		];
+
+		$operationMock = $this->createMock(IOperation::class);
+		$operationMock->method('isAvailableForScope')->willReturn(true);
+		$eventMock = $this->createMock(IEntityEvent::class);
+		$eventMock->method('getEventName')->willReturn('MyEvent');
+		$entityMock = $this->createMock(IEntity::class);
+		$entityMock->method('getEvents')->willReturn([$eventMock]);
+		$checkMock = $this->createMock(ICheck::class);
+		$checkMock->method('isAvailableForScope')->willReturn(true);
+		$this->container->method('get')
+			->willReturnCallback(fn (string $class) => match ($class) {
+				IOperation::class => $operationMock,
+				IEntity::class => $entityMock,
+				default => $checkMock,
+			});
+
+		$this->expectException(\UnexpectedValueException::class);
+		$this->expectExceptionMessage($expectedMessage);
+		$this->manager->validateOperation($operationClass, 'test', [$check], 'operationData', $this->buildScope(), $entity, ['MyEvent']);
+	}
+
 	public function testGetRuntimeChecksThrowsForUnknownHash(): void {
 		$this->expectException(\UnexpectedValueException::class);
 		$this->manager->getRuntimeChecks(['unknownhash'], 'myapp');
