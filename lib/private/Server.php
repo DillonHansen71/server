@@ -161,6 +161,7 @@ use OC\Translation\TranslationManager;
 use OC\User\AvailabilityCoordinator;
 use OC\User\DisplayNameCache;
 use OC\User\Listeners\UserChangedListener;
+use OC\User\Listeners\UserDeletedManagerCleanupListener;
 use OC\User\Listeners\UserLoggedInWithCookieListener;
 use OC\User\Session;
 use OCA\Theming\ImageManager;
@@ -1165,6 +1166,7 @@ class Server extends ServerContainer {
 		$eventDispatcher->addServiceListener(UserLoggedInWithCookieEvent::class, Store::class);
 		$eventDispatcher->addServiceListener(UserChangedEvent::class, UserChangedListener::class);
 		$eventDispatcher->addServiceListener(UserDeletedEvent::class, SubAdmin::class);
+		$eventDispatcher->addServiceListener(UserDeletedEvent::class, UserDeletedManagerCleanupListener::class);
 		$eventDispatcher->addServiceListener(GroupChangedEvent::class, GroupDisplayNameCache::class);
 		$eventDispatcher->addServiceListener(GroupDeletedEvent::class, GroupDisplayNameCache::class);
 		$eventDispatcher->addServiceListener(GroupDeletedEvent::class, SubAdmin::class);
