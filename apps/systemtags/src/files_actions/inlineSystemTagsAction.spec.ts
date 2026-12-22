@@ -347,3 +347,97 @@ describe('Inline system tags action colors', () => {
 		expect(document.body.innerHTML).toMatchInlineSnapshot('"<div data-systemtags-fileid="1"><ul class="files-list__system-tags" aria-label="Assigned collaborative tags"><li class="files-list__system-tag" data-systemtag-name="Confidential" style="--systemtag-color: #456789;" data-systemtag-color="true">Confidential</li></ul></div>"')
 	})
 })
+
+describe('Inline system tags action with tags created in the tag picker', () => {
+	const confidential = {
+		id: '1',
+		displayName: 'Confidential',
+		color: '000000',
+		etag: '123',
+		userVisible: true,
+		userAssignable: true,
+		canAssign: true,
+	}
+
+	const fileWithTags = (id: number, tags: string[]) => new File({
+		id,
+		source: `http://localhost/remote.php/dav/files/admin/file-${id}.txt`,
+		owner: 'admin',
+		mime: 'text/plain',
+		permissions: Permission.ALL,
+		attributes: {
+			'system-tags': {
+				'system-tag': tags,
+			},
+		},
+		root: '/files/admin',
+	})
+
+	const render = async (file: File) => {
+		const result = await action.renderInline!({
+			nodes: [file],
+			view,
+			folder: {} as IFolder,
+			contents: [],
+		})
+		return result as HTMLElement
+	}
+
+	const createTag = (displayName: string) => {
+		// The picker creates tags without an id or color
+		emit('systemtags:tag:created', { displayName, userVisible: true, userAssignable: true, canAssign: true } as never)
+	}
+
+	const waitFor = (event: 'systemtags:tag:updated' | 'systemtags:node:updated') => new Promise((resolve) => {
+		subscribe(event, () => setTimeout(resolve, 100))
+	})
+
+	beforeEach(() => {
+		document.body.innerHTML = ''
+	})
+
+	test('Existing tag keeps its color when a tag was created before the cache was loaded', async () => {
+		const fetchTags = vi.spyOn(serviceTagApi, 'fetchTags').mockResolvedValue([{ ...confidential, displayName: 'Existing' }])
+		createTag('Created')
+
+		const result = await render(fileWithTags(11, ['Existing']))
+		expect(fetchTags).toHaveBeenCalled()
+		expect(result.querySelector('[data-systemtag-name="Existing"]')!.getAttribute('data-systemtag-color')).toBe('true')
+	})
+
+	test('Color change is applied to a tag that was just created', async () => {
+		vi.spyOn(serviceTagApi, 'fetchTags').mockResolvedValue([confidential])
+		createTag('Fresh')
+
+		const file = fileWithTags(12, ['Fresh'])
+		const result = await render(file)
+		document.body.appendChild(result)
+		expect(result.querySelector('[data-systemtag-name="Fresh"]')!.hasAttribute('data-systemtag-color')).toBe(false)
+
+		const updated = waitFor('systemtags:node:updated')
+		emit('systemtags:node:updated', file)
+		await updated
+
+		const eventPromise = waitFor('systemtags:tag:updated')
+		emit('systemtags:tag:updated', { ...confidential, id: '2', displayName: 'Fresh', color: 'b6469d' })
+		await eventPromise
+
+		const tagElement = document.querySelector('[data-systemtag-name="Fresh"]') as HTMLElement
+		expect(tagElement.getAttribute('data-systemtag-color')).toBe('true')
+		expect(tagElement.style.getPropertyValue('--systemtag-color')).toBe('#b6469d')
+	})
+
+	test('Removing the color removes the colored style', async () => {
+		vi.spyOn(serviceTagApi, 'fetchTags').mockResolvedValue([confidential])
+		const result = await render(fileWithTags(13, ['Confidential']))
+		document.body.appendChild(result)
+
+		const eventPromise = waitFor('systemtags:tag:updated')
+		emit('systemtags:tag:updated', { ...confidential, color: '' })
+		await eventPromise
+
+		const tagElement = document.querySelector('[data-systemtag-name="Confidential"]') as HTMLElement
+		expect(tagElement.hasAttribute('data-systemtag-color')).toBe(false)
+		expect(tagElement.style.getPropertyValue('--systemtag-color')).toBe('')
+	})
+})

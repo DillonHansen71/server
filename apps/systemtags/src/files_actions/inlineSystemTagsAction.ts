@@ -4,7 +4,7 @@
  */
 
 import type { IFileAction, INode } from '@nextcloud/files'
-import type { TagWithId } from '../types.ts'
+import type { ServerTag, Tag, TagWithId } from '../types.ts'
 
 import { subscribe } from '@nextcloud/event-bus'
 import { t } from '@nextcloud/l10n'
@@ -72,8 +72,12 @@ async function updateSystemTagsHtml(node: INode) {
  *
  * @param tag - The tag to add
  */
-function addTag(tag: TagWithId) {
-	cache.push(tag)
+function addTag(tag: Tag | ServerTag) {
+	const displayName = 'displayName' in tag ? tag.displayName : tag.name
+	if (cache.some((t) => t.displayName === displayName)) {
+		return
+	}
+	cache.push({ ...tag, displayName } as TagWithId)
 }
 
 /**
@@ -91,7 +95,7 @@ function removeTag(tag: TagWithId) {
  * @param tag - The tag to update
  */
 function updateTag(tag: TagWithId) {
-	const index = cache.findIndex((t) => t.id === tag.id)
+	const index = cache.findIndex((t) => t.id === tag.id || t.displayName === tag.displayName)
 	if (index !== -1) {
 		cache[index] = tag
 	}
@@ -104,9 +108,28 @@ function updateTag(tag: TagWithId) {
  * @param tag - The tag to update
  */
 function updateSystemTagsColorAttribute(tag: TagWithId) {
-	document.querySelectorAll(`[data-systemtag-name="${tag.displayName}"]`).forEach((element) => {
-		(element as HTMLElement).style.setProperty('--systemtag-color', `#${tag.color}`)
+	document.querySelectorAll(`[data-systemtag-name="${CSS.escape(tag.displayName)}"]`).forEach((element) => {
+		if (tag.color) {
+			(element as HTMLElement).style.setProperty('--systemtag-color', getTagColor(tag.color))
+			element.setAttribute('data-systemtag-color', 'true')
+		} else {
+			(element as HTMLElement).style.removeProperty('--systemtag-color')
+			element.removeAttribute('data-systemtag-color')
+		}
 	})
+}
+
+/**
+ * Adjust a tag color for contrast against the current background
+ *
+ * @param color - The tag color without leading '#'
+ */
+function getTagColor(color: string): string {
+	// Make sure contrast is good and follow WCAG guidelines
+	const mainBackgroundColor = getComputedStyle(document.body)
+		.getPropertyValue('--color-main-background')
+		.replace('#', '') || (isDarkModeEnabled() ? '000000' : 'ffffff')
+	return elementColor(`#${color}`, `#${mainBackgroundColor}`)
 }
 
 /**
@@ -124,12 +147,7 @@ function renderTag(tag: string, isMore = false): HTMLElement {
 	// Set the color if it exists
 	const cachedTag = cache.find((t) => t.displayName === tag)
 	if (cachedTag?.color) {
-		// Make sure contrast is good and follow WCAG guidelines
-		const mainBackgroundColor = getComputedStyle(document.body)
-			.getPropertyValue('--color-main-background')
-			.replace('#', '') || (isDarkModeEnabled() ? '000000' : 'ffffff')
-		const primaryElement = elementColor(`#${cachedTag.color}`, `#${mainBackgroundColor}`)
-		tagElement.style.setProperty('--systemtag-color', primaryElement)
+		tagElement.style.setProperty('--systemtag-color', getTagColor(cachedTag.color))
 		tagElement.setAttribute('data-systemtag-color', 'true')
 	}
 
@@ -157,12 +175,19 @@ async function renderInline(node: INode): Promise<HTMLElement> {
 		systemTagsElement.setAttribute('aria-label', t('files', 'Assigned collaborative tags'))
 		systemTagsElementWrapper.appendChild(systemTagsElement)
 
-		// Fetch the tags if the cache is empty
-		if (cache.length === 0) {
+		// Fetch the tags if any of the node tags is not cached yet
+		if (tags.some((tag) => !cache.some((t) => t.displayName === tag))) {
 			try {
 				// Best would be to support attributes from webdav,
 				// but currently the library does not support it
-				cache.push(...await fetchTags())
+				for (const tag of await fetchTags()) {
+					const index = cache.findIndex((t) => t.displayName === tag.displayName)
+					if (index === -1) {
+						cache.push(tag)
+					} else {
+						cache[index] = tag
+					}
+				}
 			} catch (error) {
 				logger.error('Failed to fetch tags', { error })
 			}

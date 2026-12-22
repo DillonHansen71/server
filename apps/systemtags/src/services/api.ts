@@ -96,8 +96,10 @@ export async function createTag(tag: Tag | ServerTag): Promise<string> {
 		})
 		const contentLocation = headers.get('content-location')
 		if (contentLocation) {
-			emit('systemtags:tag:created', tag)
-			return parseIdFromLocation(contentLocation)
+			const id = parseIdFromLocation(contentLocation)
+			const displayName = 'displayName' in tag ? tag.displayName : tag.name
+			emit('systemtags:tag:created', { ...tag, id, displayName })
+			return id
 		}
 		logger.error(t('systemtags', 'Missing "Content-Location" header'))
 		throw new Error(t('systemtags', 'Missing "Content-Location" header'))

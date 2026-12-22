@@ -546,7 +546,11 @@ export default defineComponent({
 			// Update nodes
 			this.toAdd.forEach((tag) => {
 				this.nodes.forEach((node) => {
-					const tags = [...(getNodeSystemTags(node) || []), tag.displayName]
+					const nodeTags = getNodeSystemTags(node) || []
+					if (nodeTags.includes(tag.displayName)) {
+						return
+					}
+					const tags = [...nodeTags, tag.displayName]
 						.sort((a, b) => a.localeCompare(b, getLanguage(), { ignorePunctuation: true }))
 					setNodeSystemTags(node, tags)
 					nodes.push(node)
