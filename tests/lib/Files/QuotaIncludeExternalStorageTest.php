@@ -325,4 +325,80 @@ class QuotaIncludeExternalStorageTest extends TestCase {
 		$this->expectException(NotFoundException::class);
 		\OC_Helper::getStorageInfo('', $rootInfo, true, false);
 	}
+
+	/**
+	 * Owner home with a quota wrapper: 60 bytes in files/usage.bin and a 6-byte
+	 * files/small.txt. The returned second storage holds files/other.txt
+	 * (6 bytes) and files/large.txt (50 bytes).
+	 *
+	 * @return array{Quota, Temporary}
+	 */
+	private function setupCopyAndMove(bool $includeExternalStorage, int $quota): array {
+		$ownerRoot = '/' . $this->owner->getUID() . '/files';
+		$storage = new Temporary([]);
+		$storage->mkdir('files');
+		$storage->file_put_contents('files/usage.bin', str_repeat('x', 60));
+		$storage->file_put_contents('files/small.txt', '123456');
+		$storage->getScanner()->scan('');
+		if ($includeExternalStorage) {
+			$quotaStorage = $this->wrapInQuota($storage, $quota, $ownerRoot);
+		} else {
+			$quotaStorage = new Quota(['storage' => $storage, 'quota' => $quota, 'user' => $this->owner]);
+			Filesystem::mount($quotaStorage, [], $ownerRoot);
+		}
+
+		$other = new Temporary([]);
+		$other->mkdir('files');
+		$other->file_put_contents('files/other.txt', 'abcdef');
+		$other->file_put_contents('files/large.txt', str_repeat('y', 50));
+		$other->getScanner()->scan('');
+
+		return [$quotaStorage, $other];
+	}
+
+	public static function includeExternalStorageProvider(): array {
+		return [
+			'included' => [true],
+			'not included' => [false],
+		];
+	}
+
+	/**
+	 * 66 bytes are used, so 34 are free: copying or moving the 6-byte file fits,
+	 * copying or moving the 50-byte file does not.
+	 */
+	#[\PHPUnit\Framework\Attributes\DataProvider('includeExternalStorageProvider')]
+	public function testCopyAndMoveUseSourceSize(bool $includeExternalStorage): void {
+		[$quotaStorage, $other] = $this->setupCopyAndMove($includeExternalStorage, 100);
+
+		$this->assertTrue($quotaStorage->copy('files/small.txt', 'files/copy.txt'));
+		$this->assertTrue($quotaStorage->copyFromStorage($other, 'files/other.txt', 'files/from-other.txt'));
+		$this->assertTrue($quotaStorage->moveFromStorage($other, 'files/other.txt', 'files/moved-other.txt'));
+		$this->assertFalse($quotaStorage->copyFromStorage($other, 'files/large.txt', 'files/large-copy.txt'));
+		$this->assertFalse($quotaStorage->moveFromStorage($other, 'files/large.txt', 'files/large-moved.txt'));
+		$this->assertFalse($quotaStorage->file_exists('files/large-copy.txt'));
+		$this->assertTrue($other->file_exists('files/large.txt'));
+	}
+
+	/**
+	 * Overwriting files/small.txt (6 bytes) with 50 bytes needs 44 bytes and
+	 * only 34 are free. Overwriting files/usage.bin (60 bytes) with 6 bytes fits.
+	 */
+	#[\PHPUnit\Framework\Attributes\DataProvider('includeExternalStorageProvider')]
+	public function testOverwriteCreditsExistingTargetSize(bool $includeExternalStorage): void {
+		[$quotaStorage, $other] = $this->setupCopyAndMove($includeExternalStorage, 100);
+
+		$this->assertFalse($quotaStorage->copyFromStorage($other, 'files/large.txt', 'files/small.txt'));
+		$this->assertSame('123456', $quotaStorage->file_get_contents('files/small.txt'));
+		$this->assertTrue($quotaStorage->copy('files/small.txt', 'files/usage.bin'));
+		$this->assertSame('123456', $quotaStorage->file_get_contents('files/usage.bin'));
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('includeExternalStorageProvider')]
+	public function testFilePutContentsOverwriteCreditsExistingSize(bool $includeExternalStorage): void {
+		[$quotaStorage] = $this->setupCopyAndMove($includeExternalStorage, 100);
+
+		$this->assertFalse($quotaStorage->file_put_contents('files/small.txt', str_repeat('z', 50)));
+		$this->assertSame(6, $quotaStorage->file_put_contents('files/usage.bin', 'abcdef'));
+	}
 }

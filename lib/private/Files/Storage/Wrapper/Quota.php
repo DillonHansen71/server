@@ -80,18 +80,23 @@ class Quota extends Wrapper {
 		return FileInfo::SPACE_NOT_COMPUTED;
 	}
 
+	/**
+	 * Cached size of the file or folder at $path, independent of quota_include_external_storage
+	 */
+	private function getCachedSize(string $path, ?IStorage $storage = null): int|float {
+		$cache = is_null($storage) ? $this->getCache() : $storage->getCache();
+		$data = $cache->get($path);
+		if ($data instanceof ICacheEntry && isset($data['size'])) {
+			return $data['size'];
+		}
+		return FileInfo::SPACE_NOT_COMPUTED;
+	}
+
 	public function getSize(string $path, ?IStorage $storage = null): int|float {
 		if ($this->quotaIncludeExternalStorage) {
 			return $this->getSizeIncludingExternalStorage();
-		} else {
-			$cache = is_null($storage) ? $this->getCache() : $storage->getCache();
-			$data = $cache->get($path);
-			if ($data instanceof ICacheEntry && isset($data['size'])) {
-				return $data['size'];
-			} else {
-				return FileInfo::SPACE_NOT_COMPUTED;
-			}
 		}
+		return $this->getCachedSize($path, $storage);
 	}
 
 	#[\Override]
@@ -123,7 +128,7 @@ class Quota extends Wrapper {
 
 		$size = strlen($data);
 		if ($this->getWrapperStorage()->file_exists($path)) {
-			$size -= $this->getSize($path);
+			$size -= $this->getCachedSize($path);
 		}
 
 		$free = $this->free_space($path);
@@ -140,9 +145,9 @@ class Quota extends Wrapper {
 			return $this->getWrapperStorage()->copy($source, $target);
 		}
 
-		$size = $this->getSize($source);
+		$size = $this->getCachedSize($source);
 		if ($this->getWrapperStorage()->file_exists($target)) {
-			$size -= $this->getSize($target);
+			$size -= $this->getCachedSize($target);
 		}
 
 		$free = $this->free_space($target);
@@ -205,9 +210,9 @@ class Quota extends Wrapper {
 			return $this->getWrapperStorage()->copyFromStorage($sourceStorage, $sourceInternalPath, $targetInternalPath);
 		}
 
-		$size = $this->getSize($sourceInternalPath, $sourceStorage);
+		$size = $this->getCachedSize($sourceInternalPath, $sourceStorage);
 		if ($this->getWrapperStorage()->file_exists($targetInternalPath)) {
-			$size -= $this->getSize($targetInternalPath);
+			$size -= $this->getCachedSize($targetInternalPath);
 		}
 
 		$free = $this->free_space($targetInternalPath);
@@ -224,9 +229,9 @@ class Quota extends Wrapper {
 			return $this->getWrapperStorage()->moveFromStorage($sourceStorage, $sourceInternalPath, $targetInternalPath);
 		}
 
-		$size = $this->getSize($sourceInternalPath, $sourceStorage);
+		$size = $this->getCachedSize($sourceInternalPath, $sourceStorage);
 		if ($this->getWrapperStorage()->file_exists($targetInternalPath)) {
-			$size -= $this->getSize($targetInternalPath);
+			$size -= $this->getCachedSize($targetInternalPath);
 		}
 
 		$free = $this->free_space($targetInternalPath);
