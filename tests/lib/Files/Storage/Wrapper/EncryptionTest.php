@@ -10,6 +10,7 @@ namespace Test\Files\Storage\Wrapper;
 
 use Exception;
 use OC\Encryption\Exceptions\ModuleDoesNotExistsException;
+use OCP\Encryption\Exceptions\GenericEncryptionException;
 use OC\Encryption\File;
 use OC\Encryption\Util;
 use OC\Files\Cache\Cache;
@@ -704,6 +705,132 @@ class EncryptionTest extends Storage {
 			$expected,
 			$this->invokePrivate($instance, 'fixUnencryptedSize', ['legacy.txt', strlen($content), 0])
 		);
+	}
+
+
+	/**
+	 * A file whose plain text fills its last block completely has that block signed as a
+	 * regular block, without the "end" marker, so the size repair has to decrypt it that way.
+	 *
+	 * @return array<string, array{int, int, int}>
+	 */
+	public static function dataFixUnencryptedSizeFullLastBlock(): array {
+		return [
+			'one full block' => [1, 0, 8096],
+			'two full blocks' => [2, 0, 8096],
+			'one full block, 8168 byte blocks' => [1, 0, 8168],
+			'partial last block' => [1, 196, 8096],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('dataFixUnencryptedSizeFullLastBlock')]
+	public function testFixUnencryptedSizeWithFullLastBlock(int $fullBlocks, int $partialChunkSize, int $blockSize): void {
+		$fullLastBlock = $partialChunkSize === 0;
+		$lastChunkNr = $fullLastBlock ? $fullBlocks - 1 : $fullBlocks;
+		$lastBlockSize = $fullLastBlock ? $blockSize : 100;
+		$signedAs = $fullLastBlock ? (string)$lastChunkNr : $lastChunkNr . 'end';
+
+		$module = $this->createMock(IEncryptionModule::class);
+		$module->method('begin')->willReturn([]);
+		$module->method('getUnencryptedBlockSize')->willReturn($blockSize);
+		$module->method('end')->willReturn('');
+		$module->method('decrypt')->willReturnCallback(
+			function (string $data, string $position) use ($signedAs, $lastBlockSize): string {
+				if ($position !== $signedAs) {
+					throw new GenericEncryptionException('Bad Signature');
+				}
+				return str_repeat('a', $lastBlockSize);
+			}
+		);
+
+		$header = ['cipher' => 'AES-256-CTR', 'signed' => 'true', 'oc_encryption_module' => 'UNIT_TEST_MODULE'];
+		$content = str_pad(Util::HEADER_START, $this->headerSize, '-') . str_repeat('x', $fullBlocks * 8192 + $partialChunkSize);
+		$stream = fopen('php://memory', 'r+');
+		fwrite($stream, $content);
+		rewind($stream);
+		$cache = $this->createMock(ICache::class);
+		$cache->method('get')->with('blocks.bin')->willReturn(['fileid' => 42]);
+		$sourceStorage = $this->createMock(\OC\Files\Storage\Storage::class);
+		$sourceStorage->method('fopen')->with('blocks.bin', 'r')->willReturn($stream);
+		$sourceStorage->method('getCache')->willReturn($cache);
+
+		$expected = ($fullLastBlock ? $fullBlocks - 1 : $fullBlocks) * $blockSize + $lastBlockSize;
+		$cache->expects($this->once())->method('update')->with(42, ['unencrypted_size' => $expected]);
+
+		$instance = $this->getMockBuilder(Encryption::class)
+			->setConstructorArgs(
+				[
+					[
+						'storage' => $sourceStorage,
+						'root' => 'foo',
+						'mountPoint' => '/',
+						'mount' => $this->mount
+					],
+					$this->encryptionManager,
+					$this->util,
+					$this->logger,
+					$this->file,
+					null,
+					$this->keyStore,
+					$this->mountManager,
+					$this->arrayCache,
+				]
+			)
+			->onlyMethods(['getHeader', 'getHeaderSize', 'getEncryptionModule'])
+			->getMock();
+		$instance->method('getHeader')->willReturn($header);
+		$instance->method('getHeaderSize')->willReturn($this->headerSize);
+		$instance->method('getEncryptionModule')->willReturn($module);
+
+		$this->assertSame(
+			$expected,
+			$this->invokePrivate($instance, 'fixUnencryptedSize', ['blocks.bin', strlen($content), 0])
+		);
+	}
+
+	public function testFixUnencryptedSizeKeepsFailingWhenFullLastBlockHasNoValidSignature(): void {
+		$module = $this->createMock(IEncryptionModule::class);
+		$module->method('begin')->willReturn([]);
+		$module->method('getUnencryptedBlockSize')->willReturn(8096);
+		$module->method('decrypt')->willThrowException(new GenericEncryptionException('Bad Signature'));
+
+		$content = str_pad(Util::HEADER_START, $this->headerSize, '-') . str_repeat('x', 8192);
+		$stream = fopen('php://memory', 'r+');
+		fwrite($stream, $content);
+		rewind($stream);
+		$cache = $this->createMock(ICache::class);
+		$cache->expects($this->never())->method('update');
+		$sourceStorage = $this->createMock(\OC\Files\Storage\Storage::class);
+		$sourceStorage->method('fopen')->with('blocks.bin', 'r')->willReturn($stream);
+		$sourceStorage->method('getCache')->willReturn($cache);
+
+		$instance = $this->getMockBuilder(Encryption::class)
+			->setConstructorArgs(
+				[
+					[
+						'storage' => $sourceStorage,
+						'root' => 'foo',
+						'mountPoint' => '/',
+						'mount' => $this->mount
+					],
+					$this->encryptionManager,
+					$this->util,
+					$this->logger,
+					$this->file,
+					null,
+					$this->keyStore,
+					$this->mountManager,
+					$this->arrayCache,
+				]
+			)
+			->onlyMethods(['getHeader', 'getHeaderSize', 'getEncryptionModule'])
+			->getMock();
+		$instance->method('getHeader')->willReturn(['cipher' => 'AES-256-CTR', 'signed' => 'true']);
+		$instance->method('getHeaderSize')->willReturn($this->headerSize);
+		$instance->method('getEncryptionModule')->willReturn($module);
+
+		$this->expectException(GenericEncryptionException::class);
+		$this->invokePrivate($instance, 'fixUnencryptedSize', ['blocks.bin', strlen($content), 0]);
 	}
 
 	/**

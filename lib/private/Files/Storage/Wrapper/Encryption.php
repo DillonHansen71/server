@@ -17,6 +17,7 @@ use OC\Files\Storage\Common;
 use OC\Files\Storage\LocalTempFileTrait;
 use OC\Memcache\ArrayCache;
 use OCP\Cache\CappedMemoryCache;
+use OCP\Encryption\Exceptions\GenericEncryptionException;
 use OCP\Encryption\Exceptions\InvalidHeaderException;
 use OCP\Encryption\IEncryptionModule;
 use OCP\Encryption\IFile;
@@ -509,7 +510,15 @@ class Encryption extends Wrapper {
 		fclose($stream);
 
 		// we have to decrypt the last chunk to get it actual size
-		$decryptedLastChunk = $encryptionModule->decrypt($lastChunkContentEncrypted, $lastChunkNr . 'end');
+		try {
+			$decryptedLastChunk = $encryptionModule->decrypt($lastChunkContentEncrypted, $lastChunkNr . 'end');
+		} catch (GenericEncryptionException $e) {
+			// A last block that was written completely full is signed as a regular block, without the "end" marker
+			if (strlen($lastChunkContentEncrypted) !== $blockSize) {
+				throw $e;
+			}
+			$decryptedLastChunk = $encryptionModule->decrypt($lastChunkContentEncrypted, (string)$lastChunkNr);
+		}
 		$decryptedLastChunk .= $encryptionModule->end($this->getFullPath($path), $lastChunkNr . 'end');
 
 		// calc the real file size with the size of the last chunk
