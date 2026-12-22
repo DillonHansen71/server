@@ -191,17 +191,28 @@ class SharesReminderJob extends TimedJob {
 		$query = $this->db->getQueryBuilder();
 		$query->select('fileid')
 			->from('filecache')
-			->where($query->expr()->eq('size', $query->createNamedParameter(0), IQueryBuilder::PARAM_INT_ARRAY))
-			->andWhere($query->expr()->eq('mimetype', $query->createNamedParameter($this->folderMimeTypeId, IQueryBuilder::PARAM_INT)))
+			->where($query->expr()->eq('mimetype', $query->createNamedParameter($this->folderMimeTypeId, IQueryBuilder::PARAM_INT)))
 			->andWhere($query->expr()->in('fileid', $query->createParameter('fileids')));
+
+		$childrenQuery = $this->db->getQueryBuilder();
+		$childrenQuery->selectDistinct('parent')
+			->from('filecache')
+			->where($childrenQuery->expr()->in('parent', $childrenQuery->createParameter('parents')))
+			->runAcrossAllShards();
+
 		$chunks = array_chunk($shares, IQueryBuilder::MAX_IN_PARAMETERS);
 		$results = [];
 		foreach ($chunks as $chunk) {
 			$chunkFileIds = array_map(fn ($share): int => $share['file_source'], $chunk);
 			$chunkByFileId = array_combine($chunkFileIds, $chunk);
 			$query->setParameter('fileids', $chunkFileIds, IQueryBuilder::PARAM_INT_ARRAY);
-			$chunkResults = $query->executeQuery()->fetchFirstColumn();
-			foreach ($chunkResults as $folderId) {
+			$folderIds = $query->executeQuery()->fetchFirstColumn();
+			if ($folderIds === []) {
+				continue;
+			}
+			$childrenQuery->setParameter('parents', $folderIds, IQueryBuilder::PARAM_INT_ARRAY);
+			$foldersWithChildren = $childrenQuery->executeQuery()->fetchFirstColumn();
+			foreach (array_diff($folderIds, $foldersWithChildren) as $folderId) {
 				$results[] = $chunkByFileId[$folderId];
 			}
 			if (count($results) >= $maxResults) {

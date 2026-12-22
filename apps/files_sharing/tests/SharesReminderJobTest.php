@@ -207,4 +207,54 @@ class SharesReminderJobTest extends \Test\TestCase {
 		$share = $this->shareManager->getShareById($share->getFullId());
 		$this->assertEquals($shouldBeReminded, $share->getReminderSent());
 	}
+
+	public static function dataFolderContents(): array {
+		return [
+			'empty folder' => [[], true],
+			'folder with an empty file' => [['empty.txt'], false],
+			'folder with an empty subfolder' => [['sub/'], false],
+			'folder with a non-empty file' => [['file.txt:content'], false],
+		];
+	}
+
+	/**
+	 * @param list<string> $contents entries to create in the shared folder, a trailing slash creates a subfolder, a colon separates the file name from its content
+	 */
+	#[\PHPUnit\Framework\Attributes\DataProvider(methodName: 'dataFolderContents')]
+	public function testReminderDependsOnFolderContents(array $contents, bool $shouldBeReminded): void {
+		$this->loginAsUser($this->user1);
+		$testFolder = Server::get(IRootFolder::class)->getUserFolder($this->user1)->newFolder('test');
+		foreach ($contents as $entry) {
+			if (str_ends_with($entry, '/')) {
+				$testFolder->newFolder(rtrim($entry, '/'));
+			} else {
+				[$name, $data] = array_pad(explode(':', $entry, 2), 2, '');
+				$testFolder->newFile($name, $data);
+			}
+		}
+
+		$expirationDate = new \DateTime();
+		$expirationDate->setTime(23, 59, 59);
+		$share = $this->shareManager->newShare();
+		$share->setNode($testFolder)
+			->setShareType(IShare::TYPE_USER)
+			->setPermissions(Constants::PERMISSION_ALL)
+			->setSharedBy($this->user1)
+			->setSharedWith($this->user2)
+			->setExpirationDate($expirationDate);
+		$share = $this->shareManager->createShare($share);
+		$this->logout();
+
+		$messageMock = $this->createMock(IMessage::class);
+		$this->mailer->method('createMessage')->willReturn($messageMock);
+		$templateMock = $this->createMock(IEMailTemplate::class);
+		$this->mailer->method('createEMailTemplate')->willReturn($templateMock);
+		$this->mailer
+			->expects($shouldBeReminded ? $this->once() : $this->never())
+			->method('send');
+
+		$this->job->run([]);
+		$share = $this->shareManager->getShareById($share->getFullId());
+		$this->assertSame($shouldBeReminded, $share->getReminderSent());
+	}
 }
