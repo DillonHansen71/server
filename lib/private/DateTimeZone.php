@@ -29,7 +29,7 @@ class DateTimeZone implements IDateTimeZone {
 		$uid = $userId ?? $this->session->get('user_id');
 		$timezoneName = $this->config->getUserValue($uid, 'core', 'timezone', '');
 		if ($timezoneName === '') {
-			if ($uid === $userId && $this->session->exists('timezone')) {
+			if (($userId === null || $userId === $this->session->get('user_id')) && $this->session->exists('timezone')) {
 				return $this->guessTimeZoneFromOffset($this->session->get('timezone'), $timestamp);
 			}
 			return $this->getDefaultTimeZone();
