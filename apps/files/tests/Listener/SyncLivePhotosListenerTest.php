@@ -11,6 +11,7 @@ namespace OCA\Files\Tests\Listener;
 use OC\Files\View;
 use OCA\Files\Listener\SyncLivePhotosListener;
 use OCA\Files\Service\LivePhotosService;
+use OCP\Exceptions\AbortedEventException;
 use OCP\Files\Cache\CacheEntriesRemovedEvent;
 use OCP\Files\Cache\ICacheEntry;
 use OCP\Files\Cache\ICacheEvent;
@@ -19,6 +20,7 @@ use OCP\Files\Events\Node\BeforeNodeRenamedEvent;
 use OCP\Files\File;
 use OCP\Files\Folder;
 use OCP\Files\IRootFolder;
+use OCP\Files\NotFoundException;
 use OCP\FilesMetadata\IFilesMetadataManager;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
@@ -138,5 +140,106 @@ final class SyncLivePhotosListenerTest extends TestCase {
 		$this->listener->handle(new CacheEntriesRemovedEvent([
 			$this->createCacheEvent(1, 10, 'files/IMG.jpg'),
 		]));
+	}
+
+	/**
+	 * @return array{0: File&MockObject, 1: File&MockObject}
+	 */
+	private function createLivePhotoPair(string $base, Folder&MockObject $parent): array {
+		$jpg = $this->createMock(File::class);
+		$jpg->method('getId')->willReturn(1);
+		$jpg->method('getName')->willReturn($base . '.jpg');
+		$jpg->method('getPath')->willReturn('/user/files/' . $base . '.jpg');
+		$jpg->method('getExtension')->willReturn('jpg');
+		$jpg->method('getMimetype')->willReturn('image/jpeg');
+		$jpg->method('getParent')->willReturn($parent);
+
+		$mov = $this->createMock(File::class);
+		$mov->method('getId')->willReturn(2);
+		$mov->method('getName')->willReturn($base . '.mov');
+		$mov->method('getPath')->willReturn('/user/files/' . $base . '.mov');
+		$mov->method('getExtension')->willReturn('mov');
+		$mov->method('getMimetype')->willReturn('video/quicktime');
+		$mov->method('getParent')->willReturn($parent);
+
+		$parent->method('getDirectoryListing')->willReturn([$jpg, $mov]);
+		$this->userFolder->method('getRelativePath')->willReturnArgument(0);
+		$this->livePhotosService->method('getLivePhotoPeerId')
+			->willReturnMap([
+				[$jpg, 2],
+				[$mov, 1],
+			]);
+
+		return [$jpg, $mov];
+	}
+
+	private function renameTarget(string $name, Folder&MockObject $parent): File&MockObject {
+		$target = $this->createMock(File::class);
+		$target->method('getName')->willReturn($name);
+		$target->method('getParent')->willReturn($parent);
+		return $target;
+	}
+
+	public function testFailedPeerDeletionDoesNotAllowLaterVideoDeletion(): void {
+		$parent = $this->createMock(Folder::class);
+		[$jpg, $mov] = $this->createLivePhotoPair('IMG', $parent);
+		$mov->expects($this->once())->method('delete')->willThrowException(new \RuntimeException('locked'));
+
+		try {
+			$this->listener->handle(new BeforeNodeDeletedEvent($jpg));
+			$this->fail('Expected the deletion to be aborted');
+		} catch (AbortedEventException) {
+		}
+
+		$this->expectException(AbortedEventException::class);
+		$this->expectExceptionMessage('Cannot delete the video part of a live photo');
+		$this->listener->handle(new BeforeNodeDeletedEvent($mov));
+	}
+
+	public function testFailedPeerRenameDoesNotSkipLaterPeerRename(): void {
+		$parent = $this->createMock(Folder::class);
+		[$jpg, $mov] = $this->createLivePhotoPair('IMG', $parent);
+		$parent->method('getPath')->willReturn('/user/files');
+		$parent->method('get')->willThrowException(new NotFoundException());
+
+		$mov->expects($this->once())->method('move')->with('/user/files/IMG2.mov')
+			->willThrowException(new \RuntimeException('locked'));
+		$jpg->expects($this->once())->method('move')->with('/user/files/NEW.jpg')->willReturn($jpg);
+
+		try {
+			$this->listener->handle(new BeforeNodeRenamedEvent($jpg, $this->renameTarget('IMG2.jpg', $parent)));
+			$this->fail('Expected the rename to be aborted');
+		} catch (AbortedEventException) {
+		}
+
+		$this->listener->handle(new BeforeNodeRenamedEvent($mov, $this->renameTarget('NEW.mov', $parent)));
+	}
+
+	public function testVideoDeletionDuringPhotoDeletionIsAllowed(): void {
+		$parent = $this->createMock(Folder::class);
+		[$jpg, $mov] = $this->createLivePhotoPair('IMG', $parent);
+		$mov->expects($this->once())->method('delete')
+			->willReturnCallback(function () use ($mov): bool {
+				$this->listener->handle(new BeforeNodeDeletedEvent($mov));
+				return true;
+			});
+
+		$this->listener->handle(new BeforeNodeDeletedEvent($jpg));
+	}
+
+	public function testPeerRenameDuringRenameIsNotPropagatedAgain(): void {
+		$parent = $this->createMock(Folder::class);
+		[$jpg, $mov] = $this->createLivePhotoPair('IMG', $parent);
+		$parent->method('getPath')->willReturn('/user/files');
+		$parent->method('get')->willThrowException(new NotFoundException());
+
+		$mov->expects($this->once())->method('move')->with('/user/files/NEW.mov')
+			->willReturnCallback(function () use ($mov, $parent): File {
+				$this->listener->handle(new BeforeNodeRenamedEvent($mov, $this->renameTarget('NEW.mov', $parent)));
+				return $mov;
+			});
+		$jpg->expects($this->never())->method('move');
+
+		$this->listener->handle(new BeforeNodeRenamedEvent($jpg, $this->renameTarget('NEW.jpg', $parent)));
 	}
 }

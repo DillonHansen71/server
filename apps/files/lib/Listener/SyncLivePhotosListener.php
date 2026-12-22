@@ -194,9 +194,9 @@ class SyncLivePhotosListener implements IEventListener {
 			$peerFile->move($targetParent->getPath() . '/' . $peerTargetName);
 		} catch (\Throwable $ex) {
 			throw new AbortedEventException($ex->getMessage());
+		} finally {
+			$this->pendingRenames = array_diff($this->pendingRenames, [$sourceFile->getId()]);
 		}
-
-		$this->pendingRenames = array_diff($this->pendingRenames, [$sourceFile->getId()]);
 	}
 
 	/**
@@ -249,6 +249,8 @@ class SyncLivePhotosListener implements IEventListener {
 				$peerFile->delete();
 			} catch (\Throwable $ex) {
 				throw new AbortedEventException($ex->getMessage());
+			} finally {
+				unset($this->pendingDeletion[$deletedFile->getId()]);
 			}
 		}
 		return;
