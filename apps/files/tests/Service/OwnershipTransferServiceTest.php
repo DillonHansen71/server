@@ -9,7 +9,10 @@ declare(strict_types=1);
 
 namespace OCA\Files\Tests\Service;
 
+use OC\Files\View;
+use OCA\Files\Exception\TransferOwnershipException;
 use OCA\Files\Service\OwnershipTransferService;
+use OCP\Console\IOutput;
 use OCP\Encryption\IManager as IEncryptionManager;
 use OCP\EventDispatcher\Event;
 use OCP\EventDispatcher\IEventDispatcher;
@@ -93,5 +96,71 @@ final class OwnershipTransferServiceTest extends TestCase {
 			'targetPath' => $this->targetUser->getUID() . '/files/',
 			'move' => true,
 		], $auditEvents[0]->getParameters());
+	}
+
+	private function markEncrypted(string $uid, string $path): void {
+		$storage = Server::get(IRootFolder::class)->getUserFolder($uid)->getStorage();
+		$cache = $storage->getCache();
+		$entry = $cache->get('files/' . $path);
+		$this->assertNotFalse($entry);
+		$cache->update($entry->getId(), ['encrypted' => true]);
+	}
+
+	private function analyseSource(): int {
+		$analysed = 0;
+		$output = $this->createMock(IOutput::class);
+		$output->method('progressAdvance')->willReturnCallback(static function (int $step = 1) use (&$analysed): void {
+			$analysed += $step;
+		});
+
+		$uid = $this->sourceUser->getUID();
+		self::invokePrivate($this->service, 'analyse', [
+			$uid,
+			$this->targetUser->getUID(),
+			$uid . '/files',
+			new View(),
+			$output,
+		]);
+
+		return $analysed;
+	}
+
+	private function createNestedTree(): void {
+		$folder = Server::get(IRootFolder::class)->getUserFolder($this->sourceUser->getUID());
+		$folder->newFile('00-root.txt', 'root');
+		$sub = $folder->newFolder('01-folder')->newFolder('sub');
+		$sub->newFile('deep.txt', 'deep');
+		$folder->get('01-folder')->newFile('nested.txt', 'nested');
+		$folder->newFolder('02-other')->newFile('other.txt', 'other');
+	}
+
+	public function testAnalyseVisitsFilesInNestedFolders(): void {
+		$this->loginAsUser($this->sourceUser->getUID());
+		$this->createNestedTree();
+
+		$this->assertSame(4, $this->analyseSource());
+	}
+
+	public static function encryptedNestedPathProvider(): array {
+		return [
+			'file in subfolder' => ['01-folder/nested.txt'],
+			'file in sub-subfolder' => ['01-folder/sub/deep.txt'],
+			'file in folder after the first one' => ['02-other/other.txt'],
+			'end-to-end encrypted subfolder' => ['01-folder/sub'],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('encryptedNestedPathProvider')]
+	public function testAnalyseRejectsEncryptedNestedContent(string $path): void {
+		$this->loginAsUser($this->sourceUser->getUID());
+		$this->createNestedTree();
+		$this->markEncrypted($this->sourceUser->getUID(), $path);
+
+		try {
+			$this->analyseSource();
+			$this->fail('Expected TransferOwnershipException');
+		} catch (TransferOwnershipException $e) {
+			$this->assertSame('Some files are encrypted - please decrypt them first.', $e->getMessage());
+		}
 	}
 }

@@ -303,11 +303,11 @@ class OwnershipTransferService {
 				$this->walkFiles($view, $sourcePath,
 					function (FileInfo $fileInfo) use ($output, $masterKeyEnabled, &$encryptedFiles, $includeExternalStorage) {
 						if ($fileInfo->getType() === FileInfo::TYPE_FOLDER) {
-							$mount = $fileInfo->getMountPoint();
+							$mountProvider = $fileInfo->getMountPoint()->getMountProvider();
 							// only analyze into folders from main storage,
 							if (
-								$mount->getMountProvider() instanceof IHomeMountProvider
-								|| ($includeExternalStorage && $mount->getMountProvider() instanceof ConfigAdapter)
+								is_a($mountProvider, IHomeMountProvider::class, true)
+								|| ($includeExternalStorage && $mountProvider === ConfigAdapter::class)
 							) {
 								if ($fileInfo->isEncrypted()) {
 									/* Encrypted folder means e2ee encrypted, we cannot transfer it */
