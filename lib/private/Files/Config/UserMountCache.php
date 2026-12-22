@@ -9,6 +9,7 @@
 namespace OC\Files\Config;
 
 use OC\DB\Exceptions\DbalException;
+use OC\Files\Storage\FailedStorage;
 use OC\User\LazyUser;
 use OCP\Cache\CappedMemoryCache;
 use OCP\DB\QueryBuilder\IQueryBuilder;
@@ -67,11 +68,17 @@ class UserMountCache implements IUserMountCache {
 		$this->eventLogger->start('fs:setup:user:register', 'Registering mounts for user');
 		/** @var array<string, ICachedMountInfo> $newMounts */
 		$newMounts = [];
+		/** @var array<string, true> $failedMountPoints */
+		$failedMountPoints = [];
 		foreach ($mounts as $mount) {
 			// filter out any storages which aren't scanned yet since we aren't interested in files from those storages (yet)
 			if ($mount->getStorageRootId() !== -1) {
 				$mountInfo = new LazyStorageMountInfo($user, $mount);
 				$newMounts[$mountInfo->getKey()] = $mountInfo;
+			} elseif ($mount->getStorage()?->instanceOfStorage(FailedStorage::class)) {
+				// unavailable storages also report root id -1, keep their cached mount
+				// so paths inside them don't resolve to the parent mount
+				$failedMountPoints[$mount->getMountPoint()] = true;
 			}
 		}
 
@@ -99,7 +106,7 @@ class UserMountCache implements IUserMountCache {
 		}
 
 		foreach ($cachedMounts as $mountKey => $cachedMount) {
-			if (!isset($newMounts[$mountKey])) {
+			if (!isset($newMounts[$mountKey]) && !isset($failedMountPoints[$cachedMount->getMountPoint()])) {
 				$removedMounts[] = $cachedMount;
 			}
 		}

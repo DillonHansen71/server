@@ -13,6 +13,7 @@ use OC\DB\QueryBuilder\Literal;
 use OC\Files\Cache\Cache;
 use OC\Files\Config\UserMountCache;
 use OC\Files\Mount\MountPoint;
+use OC\Files\Storage\FailedStorage;
 use OC\Files\Storage\Storage;
 use OC\User\Manager;
 use OCP\Cache\CappedMemoryCache;
@@ -675,5 +676,80 @@ class UserMountCacheTest extends TestCase {
 		$this->assertEquals([], $getMountPaths('/asd/foo/bar/'));
 		$this->assertEquals(['/asd/foo/bar/'], $getMountPaths('/asd/foo/'));
 		$this->assertEquals([], $getMountPaths('/asd/bar/'));
+	}
+
+	public function testKeepsCachedMountForUnavailableStorage(): void {
+		$user = $this->userManager->get('u1');
+
+		[$storage, $rootId] = $this->getStorage(10);
+		$mount = new MountPoint($storage, '/u1/files/NAS/', null, null, null, 5, 'external');
+		$this->cache->registerMounts($user, [$mount]);
+		$this->clearCache();
+
+		$failedMount = new MountPoint(new FailedStorage(['exception' => new \Exception('unavailable')]), '/u1/files/NAS/', null, null, null, 5, 'external');
+		$this->assertEquals(-1, $failedMount->getStorageRootId());
+		$this->cache->registerMounts($user, [$failedMount]);
+		$this->clearCache();
+
+		$cachedMounts = $this->cache->getMountsForUser($user);
+		$this->assertCount(1, $cachedMounts);
+		$cachedMount = reset($cachedMounts);
+		$this->assertEquals('/u1/files/NAS/', $cachedMount->getMountPoint());
+		$this->assertEquals($rootId, $cachedMount->getRootId());
+		$this->assertEquals($rootId, $this->cache->getMountForPath($user, '/u1/files/NAS/probe/f.txt')->getRootId());
+
+		$this->cache->registerMounts($user, [$mount]);
+		$this->clearCache();
+		$this->assertCount(1, $this->cache->getMountsForUser($user));
+	}
+
+	public function testKeepsCachedMountForUnavailableStorageWithProviderFilter(): void {
+		$user = $this->userManager->get('u1');
+
+		[$storage] = $this->getStorage(10);
+		$mount = new MountPoint($storage, '/u1/files/NAS/', null, null, null, 5, 'external');
+		$this->cache->registerMounts($user, [$mount]);
+		$this->clearCache();
+
+		$failedMount = new MountPoint(new FailedStorage(['exception' => new \Exception('unavailable')]), '/u1/files/NAS/', null, null, null, 5, 'external');
+		$this->cache->registerMounts($user, [$failedMount], ['external']);
+		$this->clearCache();
+
+		$this->assertCount(1, $this->cache->getMountsForUser($user));
+	}
+
+	public function testRemovesCachedMountWhenUnavailableStorageIsGone(): void {
+		$user = $this->userManager->get('u1');
+
+		[$storage] = $this->getStorage(10);
+		$mount = new MountPoint($storage, '/u1/files/NAS/', null, null, null, 5, 'external');
+		$this->cache->registerMounts($user, [$mount]);
+		$this->clearCache();
+
+		$failedMount = new MountPoint(new FailedStorage(['exception' => new \Exception('unavailable')]), '/u1/files/other/', null, null, null, 6, 'external');
+		$this->cache->registerMounts($user, [$failedMount]);
+		$this->clearCache();
+
+		$this->assertCount(0, $this->cache->getMountsForUser($user));
+	}
+
+	public function testRemovesCachedMountForUnscannedStorage(): void {
+		$user = $this->userManager->get('u1');
+
+		[$storage] = $this->getStorage(10);
+		$mount = new MountPoint($storage, '/u1/files/NAS/');
+		$this->cache->registerMounts($user, [$mount]);
+		$this->clearCache();
+
+		[$unscannedStorage] = $this->getStorage(11);
+		$unscannedMount = $this->getMockBuilder(MountPoint::class)
+			->setConstructorArgs([$unscannedStorage, '/u1/files/NAS/'])
+			->onlyMethods(['getStorageRootId'])
+			->getMock();
+		$unscannedMount->method('getStorageRootId')->willReturn(-1);
+		$this->cache->registerMounts($user, [$unscannedMount]);
+		$this->clearCache();
+
+		$this->assertCount(0, $this->cache->getMountsForUser($user));
 	}
 }
