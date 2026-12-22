@@ -1113,7 +1113,14 @@ class AppConfig implements IAppConfig {
 			->andWhere($update->expr()->eq('configkey', $update->createNamedParameter($key)));
 		$update->executeStatement();
 
+		// update local cache
+		if ($lazy) {
+			$this->lazyCache[$app][$key] = $value;
+		} else {
+			$this->fastCache[$app][$key] = $value;
+		}
 		$this->valueTypes[$app][$key] = $type;
+		$this->clearLocalCache();
 
 		return true;
 	}

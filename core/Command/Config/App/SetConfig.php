@@ -218,6 +218,10 @@ class SetConfig extends Base {
 					$updated = $this->appConfig->setValueArray($appName, $configName, $this->configManager->convertToArray($value), $lazy, $sensitive);
 					break;
 			}
+
+			if ($type === IAppConfig::VALUE_BOOL || !$sensitive) {
+				$updated = $this->appConfig->updateSensitive($appName, $configName, $sensitive) || $updated;
+			}
 		}
 
 		if ($updated) {

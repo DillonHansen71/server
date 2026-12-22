@@ -16,6 +16,7 @@ use OCP\EventDispatcher\IEventDispatcher;
 use OCP\Exceptions\AppConfigUnknownKeyException;
 use OCP\IAppConfig;
 use PHPUnit\Framework\MockObject\MockObject;
+use Symfony\Component\Console\Application;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
@@ -182,6 +183,66 @@ class SetConfigTest extends TestCase {
 				['--update-only', false, false],
 				['--type', false, false],
 				['--value', false, true],
+			]);
+
+		$this->assertSame(0, self::invokePrivate($this->command, 'execute', [$this->consoleInput, $this->consoleOutput]));
+	}
+
+	public static function dataSetSensitive(): array {
+		return [
+			// type, setter, stored type, currently sensitive, requested sensitive, updateSensitive called
+			'clear sensitive string' => [null, 'setValueMixed', IAppConfig::VALUE_MIXED, true, false, true],
+			'clear sensitive integer' => ['integer', 'setValueInt', IAppConfig::VALUE_INT, true, false, true],
+			'clear sensitive boolean' => ['boolean', 'setValueBool', IAppConfig::VALUE_BOOL, true, false, true],
+			'set sensitive boolean' => ['boolean', 'setValueBool', IAppConfig::VALUE_BOOL, false, true, true],
+			'keep sensitive boolean' => ['boolean', 'setValueBool', IAppConfig::VALUE_BOOL, true, null, true],
+			'keep non-sensitive boolean' => ['boolean', 'setValueBool', IAppConfig::VALUE_BOOL, false, null, true],
+			'keep sensitive string' => [null, 'setValueMixed', IAppConfig::VALUE_MIXED, true, null, false],
+			'set sensitive string' => [null, 'setValueMixed', IAppConfig::VALUE_MIXED, false, true, false],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('dataSetSensitive')]
+	public function testSetSensitive(?string $type, string $setter, int $storedType, bool $currSensitive, ?bool $sensitive, bool $expectUpdate): void {
+		$appConfig = $this->getAutoMock(AppConfig::class);
+		$sensitiveFlag = $currSensitive ? IAppConfig::VALUE_SENSITIVE : 0;
+		$appConfig->method('getValueType')->willReturn($storedType | $sensitiveFlag);
+		$appConfig->method('isSensitive')->willReturn($currSensitive);
+		$appConfig->method('convertTypeToInt')->willReturnCallback(fn (string $t): int => match ($t) {
+			'integer' => IAppConfig::VALUE_INT,
+			'boolean' => IAppConfig::VALUE_BOOL,
+		});
+		$appConfig->method($setter)->willReturn(false);
+		$appConfig->method('getDetails')->willReturn(['sensitive' => $sensitive ?? $currSensitive, 'value' => 'newvalue', 'typeString' => 'mixed', 'lazy' => false]);
+		$this->command->setApplication(new Application());
+
+		if ($expectUpdate) {
+			$appConfig->expects($this->once())
+				->method('updateSensitive')
+				->with('app-name', 'name', $sensitive ?? $currSensitive)
+				->willReturn($sensitive !== null && $sensitive !== $currSensitive);
+		} else {
+			$appConfig->expects($this->never())->method('updateSensitive');
+		}
+
+		$this->consoleInput->method('getArgument')
+			->willReturnMap([
+				['app', 'app-name'],
+				['name', 'name'],
+			]);
+		$this->consoleInput->method('getOption')
+			->willReturnMap([
+				['value', 'newvalue'],
+				['type', $type ?? 'string'],
+				['lazy', null],
+				['sensitive', $sensitive],
+				['no-interaction', true],
+			]);
+		$this->consoleInput->method('hasParameterOption')
+			->willReturnMap([
+				['--type', false, $type !== null],
+				['--value', false, true],
+				['--update-only', false, false],
 			]);
 
 		$this->assertSame(0, self::invokePrivate($this->command, 'execute', [$this->consoleInput, $this->consoleOutput]));

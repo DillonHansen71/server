@@ -1528,6 +1528,19 @@ class AppConfigIntegrationTest extends TestCase {
 		$this->assertConfigKey('testapp', $key, $secret);
 	}
 
+	public function testUpdateSensitiveUpdatesCachedValue(): void {
+		$appConfig = $this->generateAppConfig();
+		$key = self::getUniqueID('secret');
+		$appConfig->setValueString('testapp', $key, 'secret', sensitive: true);
+
+		$appConfig->updateSensitive('testapp', $key, false);
+		$this->assertSame('secret', $appConfig->getDetails('testapp', $key)['value']);
+
+		$appConfig->updateSensitive('testapp', $key, true);
+		$this->assertSame('secret', $appConfig->getValueString('testapp', $key));
+		$this->assertSame('secret', $appConfig->getDetails('testapp', $key)['value']);
+	}
+
 	public function testUpdateNonSensitiveValueToSensitiveWithUpdateSensitive(): void {
 		$key = self::getUniqueID('secret');
 		$appConfig = $this->generateAppConfig();
