@@ -39,6 +39,7 @@ use OCP\Lock\LockedException;
 use OCP\Server;
 use OCP\Util;
 use PHPUnit\Framework\MockObject\MockObject;
+use Sabre\DAV\Exception\NotFound;
 use Sabre\DAV\Exception\ServiceUnavailable;
 use Test\HookHelper;
 use Test\TestCase;
@@ -59,6 +60,41 @@ interface EventHandlerMock {
  *
  * @package OCA\DAV\Tests\unit\Connector\Sabre
  */
+/**
+ * Read stream that runs a callback on the first read, used to change the
+ * storage while an upload is in progress.
+ */
+class CallbackReadStream {
+	public $context;
+	private string $data = 'test data';
+	private int $position = 0;
+	/** @var ?callable */
+	public static $callback = null;
+
+	public function stream_open(string $path, string $mode, int $options, ?string &$openedPath): bool {
+		return true;
+	}
+
+	public function stream_read(int $count): string {
+		if (self::$callback !== null) {
+			$callback = self::$callback;
+			self::$callback = null;
+			$callback();
+		}
+		$chunk = substr($this->data, $this->position, $count);
+		$this->position += strlen($chunk);
+		return $chunk;
+	}
+
+	public function stream_eof(): bool {
+		return $this->position >= strlen($this->data);
+	}
+
+	public function stream_stat(): array {
+		return [];
+	}
+}
+
 #[\PHPUnit\Framework\Attributes\Group(name: 'DB')]
 class FileTest extends TestCase {
 	use MountProviderTrait;
@@ -1151,5 +1187,65 @@ class FileTest extends TestCase {
 
 		// afterMethod unlocks
 		$view->unlockFile($path, ILockingProvider::LOCK_SHARED);
+	}
+
+	private function putWithCallbackDuringUpload(View $view, string $path, callable $callback): void {
+		$info = new \OC\Files\FileInfo(
+			$view->getAbsolutePath($path),
+			$this->getMockStorage(),
+			null,
+			[
+				'permissions' => Constants::PERMISSION_ALL,
+				'type' => FileInfo::TYPE_FILE,
+				'checksum' => '',
+			],
+			null
+		);
+		$file = new File($view, $info);
+
+		if (!in_array('callbackread', stream_get_wrappers(), true)) {
+			stream_wrapper_register('callbackread', CallbackReadStream::class);
+		}
+		CallbackReadStream::$callback = $callback;
+		$stream = fopen('callbackread://data', 'r');
+
+		$view->lockFile($path, ILockingProvider::LOCK_SHARED);
+		try {
+			$file->put($stream);
+		} finally {
+			CallbackReadStream::$callback = null;
+			$view->unlockFile($path, ILockingProvider::LOCK_SHARED);
+		}
+	}
+
+	public function testPutReturnsNotFoundWhenParentFolderDisappearsDuringUpload(): void {
+		$view = new View('/' . $this->user);
+		$view->mkdir('/uploads/late');
+
+		$this->expectException(NotFound::class);
+		$this->putWithCallbackDuringUpload($view, '/uploads/late/000001', function () use ($view): void {
+			$view->deleteAll('/uploads/late');
+		});
+	}
+
+	public function testPutFailsWhenRenameFailsAndParentFolderStillExists(): void {
+		$view = new View('/' . $this->user);
+		$view->mkdir('/uploads/kept');
+		[$storage, $internalPath] = $view->resolvePath('/uploads/kept');
+		/** @var Local $storage */
+		$directory = $storage->getSourcePath($internalPath);
+
+		try {
+			$this->putWithCallbackDuringUpload($view, '/uploads/kept/000001', function () use ($directory): void {
+				foreach (glob($directory . '/*.part') as $partFile) {
+					unlink($partFile);
+				}
+			});
+			$this->fail('Expected the rename to fail');
+		} catch (NotFound $e) {
+			$this->fail('Rename failure with an existing parent folder must not be reported as not found');
+		} catch (\Sabre\DAV\Exception $e) {
+			$this->assertNotInstanceOf(NotFound::class, $e);
+		}
 	}
 }

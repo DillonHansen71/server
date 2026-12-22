@@ -326,6 +326,9 @@ class File extends Node implements IFile {
 				try {
 					$renameOkay = $storage->moveFromStorage($partStorage, $internalPartPath, $internalPath);
 					$fileExists = $storage->file_exists($internalPath);
+					if (($renameOkay === false || $fileExists === false) && !$storage->is_dir(dirname($internalPath))) {
+						throw new NotFound($this->l10n->t('Parent folder no longer exists'));
+					}
 					if ($renameOkay === false || $fileExists === false) {
 						Server::get(LoggerInterface::class)
 							->error('renaming part file to final file failed $renameOkay: ' . ($renameOkay ? 'true' : 'false') . ', $fileExists: ' . ($fileExists ? 'true' : 'false') . ')', [
