@@ -207,4 +207,63 @@ class SharesReminderJobTest extends \Test\TestCase {
 		$share = $this->shareManager->getShareById($share->getFullId());
 		$this->assertEquals($shouldBeReminded, $share->getReminderSent());
 	}
+
+	public function testNoReminderForShareWithMissingNode(): void {
+		$share = $this->createFolderShare('deleted');
+		$this->removeNodeFromCache($share);
+
+		$this->mockMailer(0);
+
+		$this->job->run([]);
+		$share = $this->shareManager->getShareById($share->getFullId());
+		$this->assertFalse($share->getReminderSent());
+	}
+
+	public function testShareWithMissingNodeDoesNotStopLaterReminders(): void {
+		$missing = $this->createFolderShare('deleted');
+		$this->removeNodeFromCache($missing);
+		$empty = $this->createFolderShare('empty');
+
+		$this->mockMailer(1);
+
+		$this->job->run([]);
+		$empty = $this->shareManager->getShareById($empty->getFullId());
+		$this->assertTrue($empty->getReminderSent());
+	}
+
+	private function createFolderShare(string $name): IShare {
+		$this->loginAsUser($this->user1);
+		$folder = Server::get(IRootFolder::class)->getUserFolder($this->user1)->newFolder($name);
+
+		$expirationDate = new \DateTime();
+		$expirationDate->setTime(23, 59, 59);
+		$share = $this->shareManager->newShare();
+		$share->setNode($folder)
+			->setShareType(IShare::TYPE_USER)
+			->setPermissions(Constants::PERMISSION_ALL)
+			->setSharedBy($this->user1)
+			->setSharedWith($this->user2)
+			->setExpirationDate($expirationDate);
+		$share = $this->shareManager->createShare($share);
+		$this->logout();
+
+		return $share;
+	}
+
+	private function removeNodeFromCache(IShare $share): void {
+		$qb = $this->db->getQueryBuilder();
+		$qb->delete('filecache')
+			->where($qb->expr()->eq('fileid', $qb->createNamedParameter($share->getNodeId())))
+			->executeStatement();
+	}
+
+	private function mockMailer(int $expectedReminders): void {
+		$messageMock = $this->createMock(IMessage::class);
+		$this->mailer->method('createMessage')->willReturn($messageMock);
+		$templateMock = $this->createMock(IEMailTemplate::class);
+		$this->mailer->method('createEMailTemplate')->willReturn($templateMock);
+		$this->mailer
+			->expects($this->exactly($expectedReminders))
+			->method('send');
+	}
 }

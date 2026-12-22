@@ -246,6 +246,7 @@ class SharesReminderJob extends TimedJob {
 		} catch (NotFoundException) {
 			$id = $share->getFullId();
 			$this->logger->error("File by share ID $id not found.");
+			return null;
 		}
 		$reminderInfo['expiration'] = $share->getExpirationDate();
 		$share->setReminderSent(true);
