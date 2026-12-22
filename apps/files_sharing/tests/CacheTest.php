@@ -20,6 +20,7 @@ use OCP\Files\Cache\IWatcher;
 use OCP\Files\IRootFolder;
 use OCP\Files\ISetupManager;
 use OCP\Files\Node;
+use OCP\FilesMetadata\IFilesMetadataManager;
 use OCP\IUserManager;
 use OCP\Server;
 use OCP\Share\IShare;
@@ -603,6 +604,33 @@ class CacheTest extends TestCase {
 			$this->assertEquals($sourceChild->getPermissions() & $mask, $child->getPermissions());
 			$this->assertEquals($sourceChild->getPermissions(), $child['scan_permissions']);
 		}
+	}
+
+	public static function shareRootMetadataProvider(): array {
+		return [
+			'single file share' => ['container/shared single file.txt', 'shared single file.txt'],
+			'folder share' => ['container/shareddir', 'shareddir'],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('shareRootMetadataProvider')]
+	public function testShareRootKeepsFilesMetadata(string $sourcePath, string $recipientPath): void {
+		$metadataManager = Server::get(IFilesMetadataManager::class);
+		$sourceEntry = $this->ownerCache->get('files/' . $sourcePath);
+		$metadata = $metadataManager->getMetadata($sourceEntry->getId(), true, $sourceEntry->getStorageId());
+		$metadata->setString('test-key', 'value');
+		$metadataManager->saveMetadata($metadata);
+
+		self::loginHelper(self::TEST_FILES_SHARING_API_USER2);
+		Server::get(ISetupManager::class)->tearDown();
+		self::loginHelper(self::TEST_FILES_SHARING_API_USER2);
+
+		/** @var SharedStorage $sharedStorage */
+		[$sharedStorage] = $this->user2View->resolvePath($recipientPath);
+		$sharedCache = $sharedStorage->getCache();
+
+		$this->assertSame(['test-key' => 'value'], $sharedCache->get('')['metadata']);
+		$this->assertSame(['test-key' => 'value'], $sharedCache->get($sourceEntry->getId())['metadata']);
 	}
 
 	public function testWatcherRootChange(): void {

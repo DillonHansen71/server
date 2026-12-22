@@ -102,7 +102,15 @@ class Cache extends CacheJail {
 	#[\Override]
 	public function get($file) {
 		if ($this->rootUnchanged && ($file === '' || $file === $this->sourceRootInfo->getId())) {
-			return $this->formatCacheEntry(clone $this->sourceRootInfo, '');
+			$entry = clone $this->sourceRootInfo;
+			if (($entry['metadata'] ?? null) === null) {
+				// the share query that builds the share root entry does not load the files metadata
+				$sourceEntry = $this->getCache()->get($this->sourceRootInfo->getId());
+				if ($sourceEntry instanceof ICacheEntry) {
+					$entry['metadata'] = $sourceEntry['metadata'] ?? [];
+				}
+			}
+			return $this->formatCacheEntry($entry, '');
 		}
 		return parent::get($file);
 	}
