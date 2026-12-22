@@ -649,8 +649,21 @@ class Request implements \ArrayAccess, \Countable, IRequest {
 	#[\Override]
 	public function getRequestUri(): string {
 		$uri = isset($this->server['REQUEST_URI']) ? $this->server['REQUEST_URI'] : '';
-		if ($this->config->getSystemValueString('overwritewebroot') !== '' && $this->isOverwriteCondition()) {
-			$uri = $this->getScriptName() . substr($uri, \strlen($this->server['SCRIPT_NAME']));
+		$overwriteWebRoot = $this->config->getSystemValueString('overwritewebroot');
+		if ($overwriteWebRoot !== '' && $this->isOverwriteCondition()) {
+			$scriptName = $this->server['SCRIPT_NAME'] ?? '';
+			if ($scriptName === '' || str_starts_with($uri, $scriptName)) {
+				$uri = $this->getScriptName() . substr($uri, \strlen($scriptName));
+			} else {
+				$webRoot = '/' . trim($overwriteWebRoot, '/');
+				$scriptDir = \dirname($scriptName);
+				if ($scriptDir !== '/' && str_starts_with($uri, $scriptDir . '/')) {
+					$uri = substr($uri, \strlen($scriptDir));
+				}
+				if ($webRoot !== '/' && $uri !== $webRoot && !str_starts_with($uri, $webRoot . '/') && !str_starts_with($uri, $webRoot . '?')) {
+					$uri = $webRoot . $uri;
+				}
+			}
 		}
 		return $uri;
 	}

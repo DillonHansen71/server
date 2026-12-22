@@ -1797,6 +1797,50 @@ class RequestTest extends \Test\TestCase {
 		$this->assertSame($expectedUri, $request->getRequestUri());
 	}
 
+	public static function dataGetRequestUriWithOverwriteAndPrettyUrls(): array {
+		return [
+			'pretty url' => ['/ocm/notifications', '/index.php', '/nc', '/nc/ocm/notifications'],
+			'pretty url with query' => ['/apps/files/?dir=/x', '/index.php', '/nc', '/nc/apps/files/?dir=/x'],
+			'pretty url, web root without leading slash' => ['/login', '/index.php', 'nc/', '/nc/login'],
+			'pretty url already prefixed' => ['/nc/ocm/notifications', '/index.php', '/nc', '/nc/ocm/notifications'],
+			'pretty url in subdirectory' => ['/nextcloud/ocm/notifications', '/nextcloud/index.php', '/nc', '/nc/ocm/notifications'],
+			'front controller url' => ['/index.php/ocm/notifications', '/index.php', '/nc', '/nc/index.php/ocm/notifications'],
+			'front controller url in subdirectory' => ['/nextcloud/index.php/login', '/nextcloud/index.php', '/nc', '/nc/index.php/login'],
+			'entry point url' => ['/remote.php/dav/files/admin/', '/remote.php', '/nc', '/nc/remote.php/dav/files/admin/'],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('dataGetRequestUriWithOverwriteAndPrettyUrls')]
+	public function testGetRequestUriWithOverwriteAndPrettyUrls(string $requestUri, string $scriptName, string $overwriteWebRoot, string $expectedUri): void {
+		$this->config
+			->method('getSystemValueString')
+			->willReturnMap([
+				['overwritewebroot', '', $overwriteWebRoot],
+				['overwritecondaddr', '', ''],
+			]);
+
+		$request = $this->getMockBuilder(Request::class)
+			->onlyMethods(['getScriptName'])
+			->setConstructorArgs([
+				[
+					'server' => [
+						'REQUEST_URI' => $requestUri,
+						'SCRIPT_NAME' => $scriptName,
+					]
+				],
+				$this->requestId,
+				$this->config,
+				$this->csrfTokenManager,
+				$this->stream
+			])
+			->getMock();
+		$request
+			->method('getScriptName')
+			->willReturnCallback(static fn (): string => '/' . trim($overwriteWebRoot, '/') . '/' . basename($scriptName));
+
+		$this->assertSame($expectedUri, $request->getRequestUri());
+	}
+
 	public function testPassesCSRFCheckWithGet(): void {
 		/** @var Request $request */
 		$request = $this->getMockBuilder(Request::class)
