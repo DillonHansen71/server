@@ -637,7 +637,7 @@ class ScannerTest extends TestCase {
 	}
 
 	private function createDbalException(): \Throwable {
-		return new \Doctrine\DBAL\Exception('duplicate');
+		return \OC\DB\Exceptions\DbalException::wrap(new \Doctrine\DBAL\Exception('duplicate'));
 	}
 
 	public function testScanChildrenRollsBackOnUnexpectedThrowable(): void {
