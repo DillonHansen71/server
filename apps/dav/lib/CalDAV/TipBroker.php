@@ -311,7 +311,7 @@ class TipBroker extends Broker {
 			return $messages;
 		}
 		// detect if the singleton or recurring base instance was cancelled
-		if ($eventInfo['instances']['master']?->STATUS?->getValue() === 'CANCELLED' && $oldEventInfo['instances']['master']?->STATUS?->getValue() !== 'CANCELLED') {
+		if ((($eventInfo['instances'] ?? [])['master'] ?? null)?->STATUS?->getValue() === 'CANCELLED' && (($oldEventInfo['instances'] ?? [])['master'] ?? null)?->STATUS?->getValue() !== 'CANCELLED') {
 			foreach ($eventInfo['attendees'] as $attendee) {
 				$messages[] = $this->generateMessage(
 					$eventInfo['instances'], $organizerHref, $organizerName, $attendee, $objectId, $objectType, $objectSequence, 'CANCEL', $template, true

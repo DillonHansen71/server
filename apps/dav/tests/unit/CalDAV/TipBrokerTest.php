@@ -182,6 +182,61 @@ class TipBrokerTest extends TestCase {
 		$this->assertEquals($mutatedCalendar->VEVENT->ATTENDEE[0]->getValue(), $messages[0]->recipient);
 	}
 
+	private function overrideOnlyCalendar(): VCalendar {
+		$calendar = clone $this->vCalendar1a;
+		$calendar->VEVENT->add('RECURRENCE-ID', '20240701T080000', ['TZID' => 'America/Toronto']);
+		return $calendar;
+	}
+
+	/**
+	 * Tests organizer creating an event that only contains a recurrence override
+	 */
+	public function testParseEventForOrganizerCreatedOverrideOnly(): void {
+		$calendar = $this->overrideOnlyCalendar();
+		$messages = $this->broker->parseEvent($calendar, 'mailto:organizer@example.org');
+		$this->assertCount(1, $messages);
+		$this->assertEquals('REQUEST', $messages[0]->method);
+		$this->assertEquals('mailto:attendee1@example.org', $messages[0]->recipient);
+		$this->assertEquals('20240701T080000', $messages[0]->message->VEVENT->{'RECURRENCE-ID'}->getValue());
+	}
+
+	/**
+	 * Tests organizer updating an event that only contains a recurrence override
+	 */
+	public function testParseEventForOrganizerModifiedOverrideOnly(): void {
+		$originalCalendar = $this->overrideOnlyCalendar();
+		$mutatedCalendar = $this->overrideOnlyCalendar();
+		$mutatedCalendar->VEVENT->SEQUENCE->setValue(2);
+		$mutatedCalendar->VEVENT->SUMMARY->setValue('Test Event Modified');
+		$messages = $this->broker->parseEvent($mutatedCalendar, 'mailto:organizer@example.org', $originalCalendar);
+		$this->assertCount(1, $messages);
+		$this->assertEquals('REQUEST', $messages[0]->method);
+		$this->assertTrue($messages[0]->significantChange);
+	}
+
+	/**
+	 * Tests organizer deleting an event that only contains a recurrence override
+	 */
+	public function testParseEventForOrganizerDeletedOverrideOnly(): void {
+		$originalCalendar = $this->overrideOnlyCalendar();
+		$messages = $this->broker->parseEvent(null, 'mailto:organizer@example.org', $originalCalendar);
+		$this->assertCount(1, $messages);
+		$this->assertEquals('CANCEL', $messages[0]->method);
+		$this->assertEquals('mailto:attendee1@example.org', $messages[0]->recipient);
+	}
+
+	/**
+	 * Tests organizer creating a new event that is already cancelled
+	 */
+	public function testParseEventForOrganizerCreatedCancelled(): void {
+		$calendar = clone $this->vCalendar1a;
+		$calendar->VEVENT->STATUS->setValue('CANCELLED');
+		$messages = $this->broker->parseEvent($calendar, 'mailto:organizer@example.org');
+		$this->assertCount(1, $messages);
+		$this->assertEquals('CANCEL', $messages[0]->method);
+		$this->assertEquals('mailto:attendee1@example.org', $messages[0]->recipient);
+	}
+
 	/**
 	 * Tests user adding an attendee to an existing singleton or recurring (base) event
 	 */
